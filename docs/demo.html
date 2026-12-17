@@ -1,0 +1,2822 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All Subs v0.5.0 — Interactive Playground</title>
+<meta name="description" content="Zero-install interactive All Subs v0.5.0 simulator: route tracing, the 4 engineering gates, dual-cue Shadow DOM subtitles, live styling, searchable transcript, and local .srt/.vtt import + export.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#080a0f">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1218'/%3E%3Cpolygon points='27,16 27,31 40,23.5' fill='%239aa4b2'/%3E%3Crect x='15' y='36' width='34' height='6' rx='3' fill='%23ffb454'/%3E%3Crect x='12' y='45' width='26' height='6' rx='3' fill='%23f2f5fa'/%3E%3Crect x='41' y='45' width='11' height='6' rx='3' fill='%23f2f5fa'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #080a0f;
+    --panel: #0f1217;
+    --panel-2: #131821;
+    --panel-3: #19202c;
+    --ink: #070a0e;
+    --line: rgba(255, 255, 255, .08);
+    --line-strong: rgba(255, 255, 255, .16);
+    --text: #f2f5fa;
+    --dim: #a7b1c0;
+    --muted: #788496;
+    --accent: #ffb454;
+    --accent-bright: #ffd08a;
+    --accent-soft: rgba(255, 180, 84, .1);
+    --ok: #6ee7a8;
+    --ok-soft: rgba(110, 231, 168, .1);
+    --danger: #ff8a8a;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo", Inter, system-ui, sans-serif;
+    --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 84px; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 520px at 10% -4%, rgba(255, 180, 84, .085), transparent 62%),
+      radial-gradient(980px 520px at 94% 4%, rgba(110, 231, 168, .06), transparent 58%),
+      var(--bg);
+    color: var(--text);
+    font: 15px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  :focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; border-radius: 4px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  button { font-family: inherit; }
+  code { font-family: var(--mono); font-size: .86em; background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; color: #dde5f1; }
+  .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .skip-link { position: absolute; left: 16px; top: -60px; z-index: 100; background: var(--accent); color: #140e06; font-weight: 700; padding: 10px 14px; border-radius: 8px; }
+  .skip-link:focus { top: 12px; }
+
+  /* ── Top bar ─────────────────────────────────────────────────── */
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    background: rgba(8, 10, 15, .8);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1520px; margin: 0 auto; padding: 10px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .tb-left, .tb-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+  .back-link { color: var(--dim); font-size: 13px; font-weight: 550; white-space: nowrap; }
+  .back-link:hover { color: #fff; text-decoration: none; }
+  .tb-divider { inline-size: 1px; block-size: 20px; background: var(--line-strong); }
+  .brand { display: inline-flex; align-items: center; gap: 9px; color: #fff; font-weight: 680; font-size: 13.5px; white-space: nowrap; }
+  .brand:hover { text-decoration: none; }
+  .brand-mark { width: 27px; height: 27px; border-radius: 8px; background: linear-gradient(180deg, #1a212e, #10141c); border: 1px solid rgba(255, 255, 255, .14); display: grid; place-items: center; flex: none; }
+  .brand .v { color: var(--ok); font: 600 11px/1 var(--mono); margin-inline-start: 3px; }
+  .brand .long { color: var(--dim); font-weight: 500; }
+  .sim-badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    font: 600 10.5px/1 var(--mono); letter-spacing: .01em; color: var(--ok);
+    background: var(--ok-soft); border: 1px solid rgba(110, 231, 168, .28);
+    border-radius: 999px; padding: 7px 10px; white-space: nowrap;
+  }
+  .sim-badge .dot { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+  .top-link { color: var(--dim); font-size: 12.5px; font-weight: 550; padding: 6px 4px; }
+  .top-link:hover { color: #fff; text-decoration: none; }
+  .top-cta { background: var(--accent); color: #140e06; font-weight: 700; font-size: 12px; padding: 8px 11px; border-radius: 8px; white-space: nowrap; }
+  .top-cta:hover { text-decoration: none; filter: brightness(1.06); }
+
+  /* ── Page intro ──────────────────────────────────────────────── */
+  .page { max-width: 1520px; margin: 0 auto; padding: 0 24px 36px; }
+  .intro { padding: 26px 0 20px; }
+  .eyebrow { font: 600 10.5px/1.3 var(--mono); letter-spacing: .13em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+  .intro h1 { font-family: var(--display); font-size: clamp(25px, 3.2vw, 40px); line-height: 1.1; letter-spacing: -.03em; font-weight: 770; margin: 0 0 9px; text-wrap: balance; }
+  .intro h1 span { color: var(--accent-bright); }
+  .intro .lede { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.62; max-width: 960px; }
+  .intro .lede strong { color: var(--text); font-weight: 620; }
+
+  /* ── Workspace grid ──────────────────────────────────────────── */
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 434px; gap: 20px; align-items: start; }
+  .main-col { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+
+  /* ── Stage ───────────────────────────────────────────────────── */
+  .stage-card {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, 0) 26%),
+      var(--panel);
+    border: 1px solid var(--line); border-radius: 18px; padding: 12px 12px 10px;
+    box-shadow: 0 26px 70px rgba(0, 0, 0, .42);
+  }
+  .stage-wrap { position: relative; border-radius: 12px; overflow: hidden; background: #03050a; border: 1px solid var(--line); }
+  .stage-wrap.dragging { border-color: var(--ok); }
+  .stage { position: relative; aspect-ratio: 16 / 9; width: 100%; overflow: hidden; background: #03050a; }
+  #canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
+  #overlay-host { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+  .stage-chips { position: absolute; inset-block-start: 12px; inset-inline-start: 12px; z-index: 4; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; max-inline-size: calc(100% - 170px); }
+  .chip {
+    font: 600 10px/1.2 var(--mono); letter-spacing: .04em; color: #dbe3ef;
+    background: rgba(8, 10, 14, .66); border: 1px solid rgba(255, 255, 255, .14);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    padding: 5px 8px; border-radius: 6px; white-space: nowrap;
+  }
+  .chip-sync.ok { color: var(--ok); border-color: rgba(110, 231, 168, .34); }
+  .chip-sync.out { color: #ffd08a; border-color: rgba(255, 180, 84, .5); background: rgba(48, 30, 8, .72); }
+  .chip-sync.neutral { color: var(--dim); }
+  .drop-veil {
+    position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 9, 15, .84); border: 2px dashed var(--ok); border-radius: 12px;
+    opacity: 0; pointer-events: none;
+  }
+  .drop-veil span { font: 700 13px/1.4 var(--mono); color: var(--ok); background: rgba(8, 12, 18, .9); padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(110, 231, 168, .35); }
+  .stage-wrap.dragging .drop-veil { opacity: 1; }
+
+  /* ── Transport ───────────────────────────────────────────────── */
+  .transport { padding: 10px 4px 2px; }
+  .transport-top { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .play-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-inline-size: 88px; min-block-size: 38px; padding: 8px 14px;
+    background: var(--accent); color: #140e06; border: 0; border-radius: 9px;
+    font: 700 13.5px/1 var(--sans); cursor: pointer;
+  }
+  .play-btn:hover { filter: brightness(1.06); }
+  .play-btn .ic-pause { display: none; }
+  .play-btn[data-playing="true"] .ic-play { display: none; }
+  .play-btn[data-playing="true"] .ic-pause { display: inline-block; }
+  .icon-btn {
+    display: inline-grid; place-items: center; inline-size: 38px; block-size: 38px;
+    background: var(--panel-2); color: var(--dim); border: 1px solid var(--line); border-radius: 9px; cursor: pointer;
+  }
+  .icon-btn:hover { color: #fff; border-color: var(--line-strong); }
+  .timecode { font: 600 13px/1 var(--mono); color: var(--text); letter-spacing: .02em; padding-inline: 4px; white-space: nowrap; }
+  .timecode .sep { color: var(--muted); margin-inline: 4px; }
+  .transport-spacer { flex: 1; }
+  .pill-btn {
+    display: inline-flex; align-items: center; gap: 6px; min-block-size: 34px; padding: 7px 11px;
+    background: var(--panel-2); color: var(--dim); border: 1px solid var(--line); border-radius: 999px;
+    font: 600 11.5px/1 var(--sans); cursor: pointer;
+  }
+  .pill-btn:hover { color: #fff; border-color: var(--line-strong); }
+  .pill-btn[data-on="true"] { color: var(--ok); border-color: rgba(110, 231, 168, .35); background: var(--ok-soft); }
+  .pill-btn .ic-muted { display: inline-block; }
+  .pill-btn .ic-waves { display: none; }
+  .pill-btn[data-on="true"] .ic-muted { display: none; }
+  .pill-btn[data-on="true"] .ic-waves { display: inline-block; }
+  .timeline-row { margin-top: 8px; }
+  .chapter-rail { position: relative; block-size: 8px; margin: 0 11px; }
+  .chapter-rail[hidden] { display: none; }
+  .chapter-tick { position: absolute; inset-block-start: 1px; inline-size: 1px; block-size: 6px; background: rgba(255, 255, 255, .28); }
+  .chapter-tick:first-child { background: var(--accent); }
+  .timeline-row input[type="range"] { inline-size: 100%; block-size: 24px; margin: 0; accent-color: #6ee7a8; cursor: pointer; }
+  .chapter-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .chapter-btns[hidden] { display: none; }
+  .chapter-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; min-block-size: 28px;
+    background: var(--panel-2); color: var(--dim); border: 1px solid var(--line); border-radius: 999px;
+    font: 600 10.5px/1 var(--mono); cursor: pointer;
+  }
+  .chapter-btn:hover { color: #fff; border-color: var(--line-strong); }
+  .chapter-btn .ch-t { color: var(--accent-bright); }
+
+  /* ── Scene picker ────────────────────────────────────────────── */
+  .scene-picker { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 11px 13px 12px; }
+  .picker-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .micro-label { font: 600 10px/1.3 var(--mono); letter-spacing: .11em; text-transform: uppercase; color: var(--muted); margin: 0; }
+  .micro-note { font: 500 10.5px/1.3 var(--mono); color: var(--muted); }
+  .scene-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .scene-btn {
+    position: relative; display: flex; align-items: center; gap: 9px; text-align: left;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 11px;
+    padding: 8px 10px; cursor: pointer; min-width: 0;
+  }
+  .scene-btn:hover { border-color: var(--line-strong); }
+  .scene-btn[aria-pressed="true"] { border-color: rgba(255, 180, 84, .6); background: linear-gradient(180deg, rgba(255, 180, 84, .1), rgba(255, 180, 84, .02)); }
+  .scene-btn .scene-glyph { inline-size: 30px; block-size: 30px; border-radius: 8px; flex: none; border: 1px solid rgba(255, 255, 255, .14); }
+  .scene-glyph.ink { background: radial-gradient(circle at 72% 42%, #ffb454 0 16%, rgba(255, 180, 84, .2) 34%, transparent 60%), linear-gradient(160deg, #122530, #050a10 70%); }
+  .scene-glyph.orbital { background: radial-gradient(circle at 70% 72%, #1f3f7a 0 36%, #6ee7ff 38%, transparent 46%), linear-gradient(160deg, #0a1024, #03050c 75%); }
+  .scene-glyph.ferry { background: radial-gradient(circle at 32% 48%, #ffb454 0 12%, rgba(255, 180, 84, .22) 30%, transparent 55%), linear-gradient(160deg, #102031, #04080e 75%); }
+  .scene-btn .scene-txt { min-width: 0; }
+  .scene-btn strong { display: block; font-size: 12.5px; font-weight: 650; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scene-btn small { display: block; font: 500 10px/1.3 var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scene-check { position: absolute; inset-block-start: 5px; inset-inline-end: 6px; font: 700 10px/1 var(--mono); color: var(--accent); opacity: 0; }
+  .scene-btn[aria-pressed="true"] .scene-check { opacity: 1; }
+
+  /* ── Telemetry ───────────────────────────────────────────────── */
+  .telemetry-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px 14px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; flex-wrap: wrap; }
+  .telemetry { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .tele-cell { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+  .tele-cell.wide { grid-column: 1 / -1; }
+  .tele-cell dt { font: 600 9px/1.3 var(--mono); letter-spacing: .11em; text-transform: uppercase; color: var(--muted); }
+  .tele-cell dd { margin: 4px 0 0; font: 600 12px/1.42 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+  #t-cost { color: var(--ok); }
+  #t-privacy { color: var(--dim); font-weight: 500; }
+  .stage-foot { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; padding-inline: 4px; }
+  .stage-foot code { font-size: 10.5px; }
+
+  /* ── Right control drawer ────────────────────────────────────── */
+  .drawer { display: flex; flex-direction: column; gap: 11px; min-width: 0; }
+  .drawer-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: rgba(11, 14, 21, .95); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px;
+  }
+  .drawer-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .drawer-mark { inline-size: 30px; block-size: 30px; border-radius: 9px; background: linear-gradient(180deg, #1a212e, #10141c); border: 1px solid rgba(255, 255, 255, .14); display: grid; place-items: center; flex: none; }
+  .drawer-head h2 { margin: 0 0 2px; font-size: 13.5px; font-weight: 700; color: #fff; letter-spacing: -.01em; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font: 600 10px/1 var(--mono); padding: 5px 7px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .pill.ok { color: var(--ok); border-color: rgba(110, 231, 168, .3); background: var(--ok-soft); }
+  .ctrl-card {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, .028), rgba(255, 255, 255, 0) 42%),
+      var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 13px 13px 14px;
+  }
+  .ctrl-head { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; flex-wrap: wrap; }
+  .step-n { font: 700 9.5px/1 var(--mono); color: var(--accent); border: 1px solid rgba(255, 180, 84, .3); background: var(--accent-soft); border-radius: 6px; padding: 4px 5px; flex: none; }
+  .ctrl-head h3 { margin: 0; font-size: 13.5px; font-weight: 690; color: #fff; letter-spacing: -.01em; }
+  .ctrl-head .micro-note, .ctrl-head .text-btn { margin-inline-start: auto; }
+  .ctrl-sub { margin: -2px 0 9px; font-size: 12px; line-height: 1.55; color: var(--dim); }
+  .text-btn { background: none; border: 0; color: var(--accent-bright); font: 600 10.5px/1 var(--mono); cursor: pointer; padding: 5px 3px; min-block-size: 24px; }
+  .text-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+  /* Route tabs */
+  .seg-tabs {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 2px;
+    background: #080b10; border: 1px solid var(--line); border-radius: 10px; padding: 3px;
+    scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+  }
+  .seg-tabs [role="tab"] {
+    flex: none; position: relative; appearance: none; border: 0; background: transparent;
+    color: var(--dim); font: 600 11px/1.2 var(--mono); padding: 9px 10px 11px; border-radius: 7px;
+    cursor: pointer; white-space: nowrap;
+  }
+  .seg-tabs [role="tab"]:hover { color: #fff; background: rgba(255, 255, 255, .04); }
+  .seg-tabs [role="tab"][aria-selected="true"] { color: #fff; }
+  .seg-tabs [role="tab"]::after {
+    content: ""; position: absolute; inset-inline: 9px; inset-block-end: 2px;
+    border-block-end: 2px solid transparent; border-radius: 2px; pointer-events: none;
+  }
+  .seg-tabs [role="tab"][aria-selected="true"]::after { border-block-end-color: var(--accent); }
+  [role="tabpanel"] { padding: 0; margin: 0; border: 0; background: none; }
+  .ctrl-card .panel-inner { margin-top: 8px; background: #0a0d13; border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; }
+  .ctrl-card .panel-inner p { margin: 0; font-size: 12px; line-height: 1.58; color: var(--dim); }
+  .ctrl-card .panel-inner p strong { color: var(--text); font-weight: 620; }
+  .trace-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 11px 0 5px; }
+  .trace-log {
+    list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px;
+    max-block-size: 214px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .14) transparent;
+  }
+  .trace-step {
+    display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 7px; align-items: baseline;
+    font: 500 11px/1.5 var(--mono); color: #d5deea; padding: 6px 8px; border-radius: 8px;
+    background: #0a0d13; border: 1px solid var(--line);
+  }
+  .trace-step .ts-ico { color: var(--ok); font-weight: 700; text-align: center; }
+  .trace-step .ts-text { min-width: 0; overflow-wrap: anywhere; }
+  .trace-step .ts-meta { color: var(--muted); font-size: 10px; white-space: nowrap; }
+  .trace-step.tone-warn { border-color: rgba(255, 180, 84, .3); }
+  .trace-step.tone-warn .ts-ico { color: var(--accent); }
+  .trace-step.tone-fail { border-color: rgba(255, 138, 138, .35); }
+  .trace-step.tone-fail .ts-ico { color: var(--danger); }
+  .trace-step.tone-info .ts-ico { color: var(--muted); }
+  .trace-step.final { background: rgba(110, 231, 168, .075); border-color: rgba(110, 231, 168, .32); color: #eafff4; }
+  .trace-step.final .ts-meta { color: var(--ok); }
+
+  /* Gates failure lab */
+  .gate-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .gate-btn {
+    display: flex; flex-direction: column; gap: 3px; text-align: left;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 9px; cursor: pointer; min-width: 0;
+  }
+  .gate-btn:hover { border-color: var(--line-strong); }
+  .gate-btn[aria-pressed="true"] { border-color: rgba(255, 180, 84, .58); background: linear-gradient(180deg, rgba(255, 180, 84, .11), rgba(255, 180, 84, .02)); }
+  .gb-tag { font: 700 9px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+  .gate-btn strong { font-size: 12px; font-weight: 650; color: #fff; line-height: 1.3; }
+  .gate-btn small { font: 500 9.5px/1.35 var(--mono); color: var(--muted); }
+  .gate-btn[aria-pressed="true"] small { color: var(--accent-bright); }
+  .gate-output { margin-top: 9px; background: #090c12; border: 1px solid var(--line); border-radius: 12px; padding: 11px; min-block-size: 96px; }
+  .gate-empty { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); }
+  .gate-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .gate-head strong { font-size: 12.5px; color: #fff; font-weight: 670; line-height: 1.3; }
+  .gate-badge { font: 700 9.5px/1.1 var(--mono); letter-spacing: .05em; padding: 5px 7px; border-radius: 999px; border: 1px solid var(--line-strong); white-space: nowrap; flex: none; }
+  .gate-badge.running { color: var(--dim); background: var(--panel-2); }
+  .gate-badge.rejected { color: #ffd596; border-color: rgba(255, 180, 84, .46); background: rgba(255, 180, 84, .12); }
+  .gate-badge.passed { color: var(--ok); border-color: rgba(110, 231, 168, .4); background: var(--ok-soft); }
+  .gate-viz { display: flex; flex-direction: column; gap: 7px; margin-bottom: 8px; }
+  .gate-viz:empty { display: none; }
+  .viz-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; align-items: center; }
+  .viz-k { font: 600 9px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .meter { position: relative; block-size: 20px; border-radius: 6px; background: #0f131b; border: 1px solid var(--line); overflow: hidden; }
+  .meter-zone { position: absolute; inset-block: 0; background: rgba(110, 231, 168, .16); border-inline: 1px solid rgba(110, 231, 168, .42); }
+  .meter-fill { position: absolute; inset-block: 0; inset-inline-start: 0; background: rgba(255, 180, 84, .38); border-inline-end: 1px solid var(--accent); }
+  .meter-mark { position: absolute; inset-block: -1px; inline-size: 2px; background: var(--accent); }
+  .metric-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .metric { font: 600 9.5px/1.35 var(--mono); padding: 5px 6px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); color: var(--dim); }
+  .metric.bad { color: #ffd596; border-color: rgba(255, 180, 84, .42); background: rgba(255, 180, 84, .09); }
+  .metric.good { color: var(--ok); border-color: rgba(110, 231, 168, .36); background: var(--ok-soft); }
+  .sync-meter { position: relative; block-size: 20px; border-radius: 6px; background: #0f131b; border: 1px solid var(--line); }
+  .sync-zone { position: absolute; inset-block: 0; left: 46%; width: 8%; background: rgba(110, 231, 168, .15); border-inline: 1px solid rgba(110, 231, 168, .35); }
+  .sync-mark { position: absolute; inset-block: -1px; inline-size: 2px; left: 50%; background: var(--accent); }
+  .sync-mark.good { background: var(--ok); }
+  .sync-scale { display: flex; justify-content: space-between; font: 500 9px/1 var(--mono); color: var(--muted); margin-top: -3px; }
+  .chunk-row { display: flex; gap: 5px; flex-wrap: wrap; }
+  .chunk { flex: 1 1 96px; font: 600 9.5px/1.4 var(--mono); padding: 7px 8px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); color: var(--dim); }
+  .chunk.ok { color: var(--ok); border-color: rgba(110, 231, 168, .36); background: var(--ok-soft); }
+  .chunk.err { color: #ffd596; border-color: rgba(255, 180, 84, .46); background: rgba(255, 180, 84, .1); }
+  .gate-steps { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .gs { display: grid; grid-template-columns: 13px minmax(0, 1fr); gap: 6px; font: 500 10.5px/1.5 var(--mono); color: var(--dim); }
+  .gs .gs-ico { color: var(--ok); font-weight: 700; }
+  .gs.tone-warn .gs-ico { color: var(--accent); }
+  .gs.tone-fail .gs-ico { color: var(--danger); }
+  .gs.tone-info .gs-ico { color: var(--muted); }
+  .gs .gs-text { min-width: 0; overflow-wrap: anywhere; }
+  .gate-verdict { margin: 9px 0 0; padding: 8px 9px; border-radius: 8px; font: 600 10.5px/1.5 var(--mono); }
+  .gate-verdict[hidden] { display: none; }
+  .gate-verdict.verdict-good { background: var(--ok-soft); border: 1px solid rgba(110, 231, 168, .32); color: #d9fbe8; }
+  .gate-verdict.verdict-bad { background: rgba(255, 180, 84, .085); border: 1px solid rgba(255, 180, 84, .34); color: #ffe0b1; }
+  .gate-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+  .gate-actions:empty { display: none; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 1px solid transparent; border-radius: 9px; cursor: pointer; min-block-size: 36px; padding: 8px 12px;
+    font: 650 12px/1.2 var(--sans);
+  }
+  .btn.small { min-block-size: 32px; padding: 7px 10px; font-size: 11.5px; }
+  .btn.accent { background: var(--accent); color: #140e06; font-weight: 700; }
+  .btn.accent:hover { filter: brightness(1.06); }
+  .btn.ghost { background: var(--panel-2); color: var(--text); border-color: var(--line-strong); }
+  .btn.ghost:hover { border-color: rgba(255, 255, 255, .3); }
+  .btn:disabled { opacity: .42; cursor: not-allowed; filter: none; }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+
+  /* Subtitle controls */
+  .field { border: 0; padding: 0; margin: 0 0 10px; min-width: 0; }
+  .field-label { display: block; padding: 0; font: 600 9.5px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+  .field-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+  .field-top .field-label { margin: 0; }
+  fieldset.field > legend { margin-bottom: 5px; }
+  .offset-readout { font: 600 11px/1 var(--mono); color: var(--ok); }
+  .offset-readout.nonzero { color: var(--accent-bright); }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; background: #080b10; border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+  .seg input[type="radio"] { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; pointer-events: none; }
+  .seg label {
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    min-block-size: 32px; padding: 7px 6px; border-radius: 6px; border: 1px solid transparent;
+    font: 600 11px/1.2 var(--sans); color: var(--dim); cursor: pointer;
+  }
+  .seg label:hover { color: #fff; }
+  .seg input:checked + label { background: var(--panel-3); color: #fff; border-color: rgba(255, 180, 84, .48); }
+  .seg input:focus-visible + label { outline: 2px solid var(--ok); outline-offset: 1px; }
+  .seg.seg-3 label { font-size: 10px; padding: 7px 4px; line-height: 1.25; }
+  .nudge-row { display: flex; gap: 5px; flex-wrap: wrap; }
+  .nudge {
+    flex: 1; min-inline-size: 52px; min-block-size: 33px; padding: 6px 4px;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    font: 600 11px/1 var(--mono); cursor: pointer;
+  }
+  .nudge:hover { border-color: var(--line-strong); }
+  .nudge:active { transform: translateY(1px); }
+  .nudge.reset { color: var(--dim); }
+  .slider-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; margin: 9px 0; }
+  .slider-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .slider-field > span { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font: 600 9.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .slider-field output { color: var(--ok); font-weight: 600; letter-spacing: 0; }
+  .slider-field input[type="range"] { inline-size: 100%; block-size: 24px; margin: 0; accent-color: #6ee7a8; cursor: pointer; }
+  .check-row { display: flex; align-items: center; gap: 8px; min-block-size: 34px; font-size: 12.5px; font-weight: 550; color: var(--text); cursor: pointer; }
+  .check-row input[type="checkbox"] { inline-size: 16px; block-size: 16px; margin: 0; accent-color: #6ee7a8; cursor: pointer; }
+  .check-row kbd { margin-inline-start: auto; font: 600 9.5px/1 var(--mono); color: var(--dim); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 5px; padding: 4px 6px; }
+
+  /* Transcript */
+  .search-wrap { position: relative; display: flex; align-items: center; }
+  .search-wrap > svg { position: absolute; left: 10px; color: var(--muted); pointer-events: none; }
+  .search-wrap input[type="search"] {
+    inline-size: 100%; min-block-size: 36px; background: #080b10; color: var(--text);
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 34px 8px 31px;
+    font: 500 12.5px/1.3 var(--sans); appearance: none; -webkit-appearance: none;
+  }
+  .search-wrap input[type="search"]::placeholder { color: var(--muted); }
+  .search-wrap input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; }
+  .search-clear { position: absolute; right: 3px; inline-size: 30px; block-size: 30px; border: 0; background: transparent; color: var(--muted); border-radius: 7px; cursor: pointer; font-size: 17px; line-height: 1; }
+  .search-clear:hover { color: #fff; background: var(--panel-2); }
+  .search-clear[hidden] { display: none; }
+  .transcript-list {
+    list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px;
+    max-block-size: 286px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .14) transparent;
+  }
+  .cue-row {
+    inline-size: 100%; display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 8px; text-align: left;
+    background: transparent; color: var(--text); border: 1px solid transparent; border-inline-start: 3px solid transparent;
+    border-radius: 8px; padding: 6px 8px; cursor: pointer;
+  }
+  .cue-row:hover { background: rgba(255, 255, 255, .035); }
+  .cue-row.active { background: rgba(255, 180, 84, .09); border-color: rgba(255, 180, 84, .22); border-inline-start-color: var(--accent); }
+  .cue-row:focus-visible { outline: 2px solid var(--ok); outline-offset: -2px; }
+  .cue-time { font: 600 9.5px/1.6 var(--mono); color: var(--muted); padding-top: 2px; white-space: nowrap; }
+  .cue-row.active .cue-time { color: var(--accent-bright); }
+  .cue-lines { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .cue-src { font-size: 12px; line-height: 1.45; color: var(--accent-bright); font-weight: 520; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .cue-dst { font-size: 12px; line-height: 1.45; color: #e9eef6; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .cue-empty { padding: 13px 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+
+  /* Import / export */
+  .dropzone {
+    display: flex; align-items: center; gap: 10px; padding: 11px 12px; cursor: pointer;
+    border: 1px dashed rgba(110, 231, 168, .38); background: rgba(110, 231, 168, .045); border-radius: 11px;
+    color: var(--dim);
+  }
+  .dropzone:hover, .dropzone.dragging { border-color: var(--ok); border-style: solid; background: rgba(110, 231, 168, .09); }
+  .dropzone > svg { flex: none; color: var(--ok); }
+  .dropzone strong { display: block; font-size: 12.5px; font-weight: 640; color: #fff; }
+  .dropzone small { display: block; font-size: 11px; line-height: 1.45; color: var(--muted); }
+  .dropzone .linklike { color: var(--ok); text-decoration: underline; text-underline-offset: 2px; }
+  .file-status { margin: 8px 0 10px; font: 500 10.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .file-status.ok { color: var(--ok); }
+  .file-status.err { color: var(--accent-bright); }
+  .export-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .export-btns { display: flex; gap: 6px; }
+  .export-note { margin: 7px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); }
+  .export-note.ok { color: var(--ok); }
+
+  /* ── Footer ──────────────────────────────────────────────────── */
+  .foot {
+    max-width: 1520px; margin: 0 auto; padding: 12px 24px 42px;
+    display: flex; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap;
+    color: var(--muted); font-size: 11.5px; line-height: 1.6;
+  }
+  .foot a { color: var(--dim); }
+  .foot a:hover { color: #fff; }
+
+  /* ── Motion (opt-in only) ────────────────────────────────────── */
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    .wrap-overlay, .wrap { transition: opacity .16s ease; }
+    .drop-veil { transition: opacity .16s ease; }
+    .play-btn, .pill-btn, .top-cta, .nudge, .scene-btn, .gate-btn, .btn, .chapter-btn, .cue-row, .dropzone, .icon-btn { transition: transform .16s ease, opacity .16s ease; }
+    .play-btn:hover, .scene-btn:hover, .btn.accent:hover { transform: translateY(-1px); }
+    .trace-step.entering { animation: step-in 280ms ease both; }
+    .gs.entering { animation: step-in 260ms ease both; }
+    .gate-verdict:not([hidden]) { animation: step-in 220ms ease both; }
+    .cue-row.active { animation: cue-in 200ms ease both; }
+    @keyframes step-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes cue-in {
+      from { opacity: .55; transform: translateX(-2px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+  }
+
+  /* ── Responsive ──────────────────────────────────────────────── */
+  @media (min-width: 1181px) {
+    .drawer {
+      position: sticky; inset-block-start: 72px;
+      max-block-size: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain;
+      padding: 2px 5px 4px 2px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .15) transparent;
+    }
+    .drawer-head { position: sticky; inset-block-start: 0; z-index: 5; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  }
+  @media (max-width: 1180px) {
+    .workspace { grid-template-columns: 1fr; }
+    .drawer { max-inline-size: 720px; margin-inline: auto; inline-size: 100%; }
+  }
+  @media (max-width: 720px) {
+    .topbar-inner { padding: 9px 14px; }
+    .page { padding: 0 14px 28px; }
+    .intro { padding: 18px 0 14px; }
+    .brand .long { display: none; }
+    .tb-divider { display: none; }
+    .telemetry { grid-template-columns: 1fr 1fr; }
+    .scene-btns { grid-template-columns: 1fr; }
+    .stage-chips { max-inline-size: calc(100% - 24px); }
+    .stage-chips #scene-chip { display: none; }
+    .slider-grid { grid-template-columns: 1fr 1fr; }
+    .foot { padding: 8px 14px 34px; }
+  }
+  @media (max-width: 440px) {
+    .gate-btns { grid-template-columns: 1fr; }
+    .transport-spacer { display: none; }
+    .pill-btn { margin-inline-start: auto; }
+    .sim-badge { font-size: 9.5px; padding: 6px 8px; }
+    .top-link { display: none; }
+    .slider-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#stage">Skip to the demo player</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="tb-left">
+      <a class="back-link" href="index.html">← All Subs</a>
+      <span class="tb-divider" aria-hidden="true"></span>
+      <a class="brand" href="index.html" aria-label="All Subs home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+            <polygon points="26,12 26,30 42,21" fill="#9aa4b2"/>
+            <rect x="12" y="36" width="40" height="7" rx="3.5" fill="#ffb454"/>
+            <rect x="8" y="48" width="32" height="7" rx="3.5" fill="#f2f5fa"/>
+            <rect x="44" y="48" width="12" height="7" rx="3.5" fill="#f2f5fa"/>
+          </svg>
+        </span>
+        <span>All Subs <span class="v">v0.5.0</span> <span class="long">· Interactive Playground</span></span>
+      </a>
+    </div>
+    <div class="tb-right">
+      <span class="sim-badge"><span class="dot" aria-hidden="true"></span>100% browser simulation — zero install required</span>
+      <a class="top-link" href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub</a>
+      <a class="top-cta" href="https://github.com/mattdani21/all-subs/releases/latest" target="_blank" rel="noopener">Download v0.5.0</a>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="intro" aria-labelledby="demo-title">
+    <p class="eyebrow">Interactive playground · zero install</p>
+    <h1 id="demo-title">Watch the router think. Trigger the gates. <span>Scrub the captions.</span></h1>
+    <p class="lede">A real open Shadow DOM subtitle overlay over a procedural cinema canvas — route traces, the 4 engineering gates, live styling, searchable transcript, and your own <code>.srt</code>/<code>.vtt</code> files, all in this tab. <strong>Paused = 0 FPS</strong>, just like the extension.</p>
+  </section>
+
+  <div class="workspace">
+    <!-- ── Main column: cinema stage + metadata ─────────────── -->
+    <div class="main-col">
+      <section class="stage-card" id="stage" aria-label="Cinema video stage">
+        <div class="stage-wrap" id="stage-wrap">
+          <div class="stage" id="stage-box">
+            <canvas id="canvas" width="1280" height="720" role="img" aria-label="Procedural cinema frame: rain falling over an old stone bridge with a glowing paper lantern in ink-wash darkness"></canvas>
+            <div class="stage-chips" aria-hidden="true">
+              <span class="chip" id="scene-chip">Ink &amp; Rain · 中文 → EN</span>
+              <span class="chip chip-sync neutral" id="sync-chip">In sync</span>
+            </div>
+          </div>
+          <div class="drop-veil" id="drop-veil" aria-hidden="true"><span>Drop .srt or .vtt to render locally</span></div>
+        </div>
+
+        <div class="transport" aria-label="Playback controls">
+          <div class="transport-top">
+            <button type="button" class="play-btn" id="play-btn" data-playing="false" aria-label="Play">
+              <svg class="ic-play" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2.5 1.4v9.2L10.6 6z"/></svg>
+              <svg class="ic-pause" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true" focusable="false"><rect x="2" y="1.4" width="3" height="9.2" rx="1"/><rect x="7" y="1.4" width="3" height="9.2" rx="1"/></svg>
+              <span id="play-label">Play</span>
+            </button>
+            <button type="button" class="icon-btn" id="restart-btn" aria-label="Restart from beginning" title="Restart">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5v5h5"/><path d="M5.6 15.5A7.5 7.5 0 1 0 6.4 7L4 10"/></svg>
+            </button>
+            <div class="timecode" aria-label="Timecode"><span id="time-now">00:00</span><span class="sep" aria-hidden="true">/</span><span id="time-total">00:36</span></div>
+            <span class="transport-spacer" aria-hidden="true"></span>
+            <button type="button" class="pill-btn" id="sound-btn" data-on="false">
+              <svg class="ic-muted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="m17 9 4 6M21 9l-4 6"/></svg>
+              <svg class="ic-waves" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.6 6a8.5 8.5 0 0 1 0 12"/></svg>
+              <span id="sound-label">Enable sound</span>
+            </button>
+          </div>
+
+          <div class="timeline-row">
+            <div class="chapter-rail" id="chapter-rail" aria-hidden="true"></div>
+            <input type="range" id="seek" min="0" max="36" step="0.01" value="0" aria-label="Seek timeline">
+          </div>
+          <div class="chapter-btns" id="chapter-btns" role="group" aria-label="Scene chapters"></div>
+        </div>
+      </section>
+
+      <section class="scene-picker" aria-label="Sample scene">
+        <div class="picker-head">
+          <h2 class="micro-label">SAMPLE SCENE</h2>
+          <span class="picker-note micro-note" id="scene-note">Mandarin film · 14 bilingual cues · 36 s</span>
+        </div>
+        <div class="scene-btns" role="group" aria-label="Choose sample scene">
+          <button type="button" class="scene-btn" data-scene="ink" aria-pressed="true">
+            <span class="scene-glyph ink" aria-hidden="true"></span>
+            <span class="scene-txt"><strong>Ink &amp; Rain</strong><small>Mandarin · ZH → EN</small></span>
+            <span class="scene-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="scene-btn" data-scene="orbital" aria-pressed="false">
+            <span class="scene-glyph orbital" aria-hidden="true"></span>
+            <span class="scene-txt"><strong>Orbital Drift</strong><small>Japanese · JA → EN</small></span>
+            <span class="scene-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" class="scene-btn" data-scene="ferry" aria-pressed="false">
+            <span class="scene-glyph ferry" aria-hidden="true"></span>
+            <span class="scene-txt"><strong>Night Ferry</strong><small>Korean · KO → EN</small></span>
+            <span class="scene-check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="telemetry-card" aria-labelledby="telemetry-title">
+        <div class="card-head">
+          <h2 class="micro-label" id="telemetry-title">LIVE TELEMETRY</h2>
+          <span class="micro-note" id="telemetry-note">Simulated route output</span>
+        </div>
+        <dl class="telemetry">
+          <div class="tele-cell"><dt>Route</dt><dd id="t-route">1 · Retrieve (Wyzie)</dd></div>
+          <div class="tele-cell"><dt>Latency</dt><dd id="t-latency">2.4 s</dd></div>
+          <div class="tele-cell"><dt>Cache hit</dt><dd id="t-cache">—</dd></div>
+          <div class="tele-cell"><dt>Est. cost</dt><dd id="t-cost">$0.00</dd></div>
+          <div class="tele-cell wide"><dt>Privacy data flow</dt><dd id="t-privacy">Title + year → Wikidata · IMDb ID → Wyzie</dd></div>
+        </dl>
+      </section>
+
+      <p class="stage-foot">Procedural canvas + a real open Shadow DOM overlay — styling and dual-cue logic mirror <code>extension/overlay.js</code>. No video file, no network requests, no install. Paused frames render once: zero idle animation frames.</p>
+    </div>
+
+    <!-- ── Right column: control panel drawer ───────────────── -->
+    <aside class="drawer" aria-label="All Subs control panel">
+      <div class="drawer-head">
+        <div class="drawer-title-wrap">
+          <span class="drawer-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+              <polygon points="26,12 26,30 42,21" fill="#9aa4b2"/>
+              <rect x="12" y="36" width="40" height="7" rx="3.5" fill="#ffb454"/>
+              <rect x="8" y="48" width="32" height="7" rx="3.5" fill="#f2f5fa"/>
+              <rect x="44" y="48" width="12" height="7" rx="3.5" fill="#f2f5fa"/>
+            </svg>
+          </span>
+          <div>
+            <h2>All Subs Control Panel</h2>
+            <span class="micro-label">V0.5.0 · SIMULATED IN YOUR BROWSER</span>
+          </div>
+        </div>
+        <span class="pill ok">Local</span>
+      </div>
+
+      <!-- 1 · Route simulator -->
+      <section class="ctrl-card" id="routes" aria-labelledby="routes-h">
+        <div class="ctrl-head">
+          <span class="step-n" aria-hidden="true">01</span>
+          <h3 id="routes-h">Route Simulator</h3>
+          <span class="micro-note">Click a route to trace it</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="Route simulator" focusgroup="tablist nomemory">
+          <button type="button" role="tab" id="rtab-1" aria-selected="true" tabindex="0">1 · Retrieve (2.4s, $0)</button>
+          <button type="button" role="tab" id="rtab-2" aria-selected="false" tabindex="-1">2 · This Mac (Whisper + DeepSeek)</button>
+          <button type="button" role="tab" id="rtab-3" aria-selected="false" tabindex="-1">3 · Cloud (Opt-in)</button>
+        </div>
+        <div role="tabpanel" aria-labelledby="rtab-1">
+          <div class="panel-inner"><p><strong>Retrieve runs first</strong> (unless you click <em>Use AI instead</em>): YouTube captions → site-native tracks → Wikidata → IMDb → Wyzie library, gated on 70–105% runtime coverage. <strong>2–8 s, $0.</strong></p></div>
+        </div>
+        <div role="tabpanel" aria-labelledby="rtab-2" hidden="until-found">
+          <div class="panel-inner"><p><strong>Default AI mode</strong> when no usable track exists. Local <code>whisper.cpp</code> on Apple Silicon Metal + prefix-cached DeepSeek on compact cue batches. <strong>Audio stays on this Mac.</strong></p></div>
+        </div>
+        <div role="tabpanel" aria-labelledby="rtab-3" hidden="until-found">
+          <div class="panel-inner"><p><strong>Opt-in Cloud mode.</strong> 32 kbps mono MP3 chunks to OpenRouter / Gemini Flash — no 1.5 GB local model needed. Any 402 or error <strong>fails over to local Whisper</strong>.</p></div>
+        </div>
+        <div class="trace-head">
+          <span class="micro-label">PIPELINE TRACE</span>
+          <button type="button" class="text-btn" id="replay-route">Replay trace ↻</button>
+        </div>
+        <ol class="trace-log" id="trace-log" role="log" aria-live="polite" aria-label="Route pipeline trace"></ol>
+      </section>
+
+      <!-- 2 · Gates failure lab -->
+      <section class="ctrl-card" id="gates" aria-labelledby="gates-h">
+        <div class="ctrl-head">
+          <span class="step-n" aria-hidden="true">02</span>
+          <h3 id="gates-h">Engineering Gates Failure Lab</h3>
+        </div>
+        <p class="ctrl-sub">Trigger the four real failures All Subs was built to catch. Watch each gate decide live.</p>
+        <div class="gate-btns" role="group" aria-label="Gate failure scenarios">
+          <button type="button" class="gate-btn" data-gate="wrongcut" aria-pressed="false"><span class="gb-tag">Gate 01</span><strong>Wrong-Cut Track (+22m)</strong><small>Coverage 119% &gt; 105%</small></button>
+          <button type="button" class="gate-btn" data-gate="rain" aria-pressed="false"><span class="gb-tag">Gate 02</span><strong>Rain Hallucination</strong><small>0.6 chars/s · 78% silent</small></button>
+          <button type="button" class="gate-btn" data-gate="drift" aria-pressed="false"><span class="gb-tag">Gate 03</span><strong>+2.4s Cut Drift</strong><small>Check sync · Undo</small></button>
+          <button type="button" class="gate-btn" data-gate="failover" aria-pressed="false"><span class="gb-tag">Gate 04</span><strong>Cloud 402 Failover</strong><small>Session preserved locally</small></button>
+        </div>
+        <div class="gate-output" id="gate-output">
+          <p class="gate-empty">Pick a failure above to watch the gate catch it.</p>
+        </div>
+      </section>
+
+      <!-- 3 · Live subtitle controls -->
+      <section class="ctrl-card" id="subtitles" aria-labelledby="subs-h">
+        <div class="ctrl-head">
+          <span class="step-n" aria-hidden="true">03</span>
+          <h3 id="subs-h">Live Subtitle Controls</h3>
+          <button type="button" class="text-btn" id="reset-subs">Reset</button>
+        </div>
+
+        <fieldset class="field">
+          <legend class="field-label">Bilingual mode</legend>
+          <div class="seg">
+            <input type="radio" name="bilingual" id="bi-above" value="above" checked><label for="bi-above">Above</label>
+            <input type="radio" name="bilingual" id="bi-below" value="below"><label for="bi-below">Below</label>
+            <input type="radio" name="bilingual" id="bi-off" value="off"><label for="bi-off">Off</label>
+          </div>
+        </fieldset>
+
+        <div class="field">
+          <div class="field-top">
+            <span class="field-label" id="nudge-label">Timing nudge</span>
+            <span class="offset-readout" id="offset-readout">+0.0 s</span>
+          </div>
+          <div class="nudge-row" role="group" aria-labelledby="nudge-label">
+            <button type="button" class="nudge" data-nudge="-0.5" aria-label="Nudge subtitles 0.5 seconds earlier">−0.5s</button>
+            <button type="button" class="nudge" data-nudge="-0.1" aria-label="Nudge subtitles 0.1 seconds earlier">−0.1s</button>
+            <button type="button" class="nudge" data-nudge="0.1" aria-label="Nudge subtitles 0.1 seconds later">+0.1s</button>
+            <button type="button" class="nudge" data-nudge="0.5" aria-label="Nudge subtitles 0.5 seconds later">+0.5s</button>
+            <button type="button" class="nudge reset" data-nudge="reset" aria-label="Reset timing to zero">0s</button>
+          </div>
+        </div>
+
+        <fieldset class="field">
+          <legend class="field-label">Style preset</legend>
+          <div class="seg seg-3">
+            <input type="radio" name="theme" id="th-frosted" value="frosted" checked><label for="th-frosted">Frosted Pill</label>
+            <input type="radio" name="theme" id="th-outline" value="outline"><label for="th-outline">Cinema Outline</label>
+            <input type="radio" name="theme" id="th-contrast" value="contrast"><label for="th-contrast">High-Contrast Box</label>
+          </div>
+        </fieldset>
+
+        <div class="slider-grid">
+          <label class="slider-field" for="font-size">
+            <span>Font size <output id="font-size-out" for="font-size">100%</output></span>
+            <input type="range" id="font-size" min="75" max="150" step="5" value="100">
+          </label>
+          <label class="slider-field" for="vpos">
+            <span>Vertical position <output id="vpos-out" for="vpos">8%</output></span>
+            <input type="range" id="vpos" min="3" max="25" step="0.5" value="8">
+          </label>
+        </div>
+
+        <label class="check-row" for="cc-toggle">
+          <input type="checkbox" id="cc-toggle" checked>
+          <span>Captions visible (CC)</span>
+          <kbd>C</kbd>
+        </label>
+      </section>
+
+      <!-- 4 · Searchable transcript -->
+      <section class="ctrl-card" id="transcript" aria-labelledby="tr-h">
+        <div class="ctrl-head">
+          <span class="step-n" aria-hidden="true">04</span>
+          <h3 id="tr-h">Searchable Transcript</h3>
+          <span class="micro-note" id="tr-count" aria-live="polite">14 cues</span>
+        </div>
+        <div class="search-wrap">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          <input type="search" id="transcript-search" placeholder="Search dialogue or translation…" aria-label="Search transcript" autocomplete="off" spellcheck="false">
+          <button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button>
+        </div>
+        <ol class="transcript-list" id="transcript-list" aria-label="Transcript cues"></ol>
+      </section>
+
+      <!-- 5 · Bring your own .srt / .vtt -->
+      <section class="ctrl-card" id="import" aria-labelledby="imp-h">
+        <div class="ctrl-head">
+          <span class="step-n" aria-hidden="true">05</span>
+          <h3 id="imp-h">Bring Your Own .srt / .vtt</h3>
+        </div>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a .srt or .vtt file here, or press Enter to choose a file">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 15V4"/><path d="m7.5 8.5 4.5-4.5 4.5 4.5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <div>
+            <strong>Drop a .srt or .vtt file</strong>
+            <small>or <span class="linklike">choose a file</span> — parsed client-side, nothing uploaded</small>
+          </div>
+          <input type="file" id="file-input" accept=".srt,.vtt,text/vtt,application/x-subrip" hidden>
+        </div>
+        <p class="file-status" id="file-status" role="status">No file loaded — showing the curated sample scene.</p>
+        <div class="export-row">
+          <span class="micro-label">EXPORT CURRENT CUES</span>
+          <div class="export-btns">
+            <button type="button" class="btn small accent" id="export-vtt">Export .vtt</button>
+            <button type="button" class="btn small ghost" id="export-srt">Export .srt</button>
+          </div>
+        </div>
+        <p class="export-note" id="export-note" role="status">Exports honor the Bilingual toggle: both languages, original above translation.</p>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<footer class="foot">
+  <span>All Subs v0.5.0 · MIT · Runs entirely in this tab — no network requests, no install. Overlay styling &amp; dual-cue logic mirror <code>extension/overlay.js</code>.</span>
+  <span><a href="index.html">Product page</a> · <a href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/mattdani21/all-subs/releases/latest" target="_blank" rel="noopener">Releases v0.5.0</a></span>
+</footer>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ══════════════════════════════════════════════════════════════
+     Data: three curated bilingual scenes (14 cues each, 36 s)
+     Overlapping dual-speaker pairs + a quiet 14.6–19.0 s gap
+     ══════════════════════════════════════════════════════════════ */
+  const SCENES = {
+    ink: {
+      id: 'ink', title: 'Ink & Rain', slug: 'ink-and-rain',
+      chip: 'Ink & Rain · 中文 → EN',
+      note: 'Mandarin film · 14 bilingual cues · 36 s',
+      aria: 'Procedural cinema frame: night rain over an old stone bridge with a glowing paper lantern in ink-wash darkness',
+      titleKicker: 'A PROCEDURAL FILM IN THREE ACTS',
+      titleUpper: 'INK & RAIN',
+      titleMeta: 'MANDARIN · ZH → EN · 00:36 EXCERPT',
+      wave: '255, 180, 84',
+      quiet: [14.6, 19.0],
+      retrieve: { latency: '2.4 s', coverage: '94.2%', imdb: 'tt6864046', langNote: 'zh → en library track found' },
+      chapters: [
+        { start: 0, label: '雨夜 · Rain' },
+        { start: 14.6, label: '静默 · Silence' },
+        { start: 19.0, label: '渡口 · Crossing' },
+        { start: 25.0, label: '桥灯 · Lanterns' }
+      ],
+      cues: [
+        { s: 0.8, e: 2.6, x: '夜雨落在旧桥上，像有人在远处磨墨。', t: 'Night rain falls on the old bridge, like someone grinding ink far away.' },
+        { s: 2.8, e: 4.9, x: '你听见了吗？钟楼已经过了三更。', t: 'Did you hear that? The bell tower has struck the third watch.' },
+        { s: 4.4, e: 6.2, x: '我听见的是水声，不是钟声。', t: 'What I hear is water, not a bell.' },
+        { s: 6.4, e: 8.3, x: '灯还亮着，说明他还没有走。', t: 'The lantern is still lit — he hasn\u2019t left yet.' },
+        { s: 8.5, e: 10.6, x: '伞下的那个人，已经等了整整一夜。', t: 'The figure beneath the umbrella has waited all night.' },
+        { s: 10.8, e: 12.9, x: '师父说过，刀可以藏，话不能收。', t: 'My master said: a blade can be hidden, but words cannot be taken back.' },
+        { s: 13.0, e: 14.6, x: '那就别说了。把灯递给我。', t: 'Then say nothing. Pass me the lantern.' },
+        { s: 19.0, e: 21.1, x: '你看水面——墨色在往东流。', t: 'Look at the water — the ink is drifting east.' },
+        { s: 21.3, e: 23.4, x: '东边是渡口，渡口有人等他。', t: 'East is the ferry crossing. Someone is waiting for him there.' },
+        { s: 23.0, e: 24.8, x: '那我们就赶在雨停之前。', t: 'Then we reach him before the rain stops.' },
+        { s: 25.0, e: 27.2, x: '桥尽头的灯笼，一盏一盏灭了。', t: 'At the end of the bridge, the lanterns are going out one by one.' },
+        { s: 27.4, e: 29.5, x: '别回头。身后没有路。', t: 'Don\u2019t look back. There is no road behind us.' },
+        { s: 29.7, e: 32.0, x: '雨会替我们抹掉脚印。', t: 'The rain will erase our footprints.' },
+        { s: 32.4, e: 35.4, x: '等天亮，这座桥就只剩一个名字了。', t: 'By dawn, this bridge will have only one name left.' }
+      ]
+    },
+    orbital: {
+      id: 'orbital', title: 'Orbital Drift', slug: 'orbital-drift',
+      chip: 'Orbital Drift · 日本語 → EN',
+      note: 'Japanese sci-fi · 14 bilingual cues · 36 s',
+      aria: 'Procedural cinema frame: a planet\u2019s glowing limb and orbital ring seen from deep space with drifting stars',
+      titleKicker: 'A PROCEDURAL SCIENCE FICTION',
+      titleUpper: 'ORBITAL DRIFT',
+      titleMeta: 'JAPANESE · JA → EN · 00:36 EXCERPT',
+      wave: '110, 231, 168',
+      quiet: [14.6, 19.0],
+      retrieve: { latency: '2.6 s', coverage: '96.8%', imdb: 'title-year match · 2019', langNote: 'ja → en library track found' },
+      chapters: [
+        { start: 0, label: '静寂 · Silence' },
+        { start: 14.6, label: '影 · Eclipse' },
+        { start: 19.0, label: '接続 · Docking' },
+        { start: 25.0, label: '夜明け · Dawn' }
+      ],
+      cues: [
+        { s: 0.8, e: 2.6, x: '通信はまだ届いていますか。', t: 'Is the transmission still reaching us?' },
+        { s: 2.8, e: 4.9, x: '届いています。ただし、六分遅れて。', t: 'It is. Six minutes late.' },
+        { s: 4.4, e: 6.2, x: '六分あれば、軌道を一つ変えられる。', t: 'Six minutes is enough to change one orbit.' },
+        { s: 6.4, e: 8.3, x: '地表の灯りが、ゆっくり流れていく。', t: 'The lights on the surface drift slowly past.' },
+        { s: 8.5, e: 10.6, x: 'あの光の下に、まだ誰かいるのか。', t: 'Is there still anyone beneath that light?' },
+        { s: 10.8, e: 12.9, x: 'いたとしても、こちらの声は届かない。', t: 'Even if there is, our voice won\u2019t reach them.' },
+        { s: 13.0, e: 14.6, x: '記録を残そう。名前だけでも。', t: 'Let\u2019s leave a record. At least our names.' },
+        { s: 19.0, e: 21.1, x: 'ステーションの影が、惑星を横切る。', t: 'The station\u2019s shadow crosses the planet.' },
+        { s: 21.3, e: 23.4, x: '接続完了。酸素残量、十八分。', t: 'Docking complete. Oxygen remaining: eighteen minutes.' },
+        { s: 23.0, e: 24.8, x: '十八分で、何を伝えられる？', t: 'What can we say in eighteen minutes?' },
+        { s: 25.0, e: 27.2, x: 'ありがとう、とだけ伝えて。', t: 'Just tell them thank you.' },
+        { s: 27.4, e: 29.5, x: '軌道修正、開始。', t: 'Orbital correction, beginning.' },
+        { s: 29.7, e: 32.0, x: '君の声なら、きっと届く。', t: 'If it\u2019s your voice, it will reach them.' },
+        { s: 32.4, e: 35.4, x: '夜明けは、いつも少し遅れて来る。', t: 'Dawn always arrives a little late.' }
+      ]
+    },
+    ferry: {
+      id: 'ferry', title: 'Night Ferry', slug: 'night-ferry',
+      chip: 'Night Ferry · 한국어 → EN',
+      note: 'Korean thriller · 14 bilingual cues · 36 s',
+      aria: 'Procedural cinema frame: a lit ferry at a foggy night harbor with a red beacon and lamp reflections on the water',
+      titleKicker: 'A PROCEDURAL NIGHT THRILLER',
+      titleUpper: 'NIGHT FERRY',
+      titleMeta: 'KOREAN · KO → EN · 00:36 EXCERPT',
+      wave: '255, 170, 140',
+      quiet: [14.6, 19.0],
+      retrieve: { latency: '2.9 s', coverage: '91.6%', imdb: 'title-year match · 2021', langNote: 'ko → en library track found' },
+      chapters: [
+        { start: 0, label: '霧 · Fog' },
+        { start: 14.6, label: '灯 · Lights' },
+        { start: 19.0, label: '두 번째 배 · Second Ferry' },
+        { start: 25.0, label: '출항 · Departure' }
+      ],
+      cues: [
+        { s: 0.8, e: 2.6, x: '마지막 배가 아직 부두에 서 있어요.', t: 'The last ferry is still at the pier.' },
+        { s: 2.8, e: 4.9, x: '저 사람은 배를 타지 않을 거야.', t: 'That man isn\u2019t going to board.' },
+        { s: 4.4, e: 6.2, x: '왜요? 표는 이미 끊었는데.', t: 'Why? He already bought a ticket.' },
+        { s: 6.4, e: 8.3, x: '여기서 기다리는 사람이 있으니까.', t: 'Because someone is waiting for him here.' },
+        { s: 8.5, e: 10.6, x: '안개가 너무 짙어요. 뱃고동도 안 들려요.', t: 'The fog is too thick. I can\u2019t even hear the horn.' },
+        { s: 10.8, e: 12.9, x: '불빛만 따라가. 그게 유일한 길이야.', t: 'Just follow the lights. That\u2019s the only way.' },
+        { s: 13.0, e: 14.6, x: '창문에 비친 얼굴은, 내가 아니었어.', t: 'The face reflected in the window wasn\u2019t mine.' },
+        { s: 19.0, e: 21.1, x: '두 번째 배가 오고 있어.', t: 'A second ferry is coming in.' },
+        { s: 21.3, e: 23.4, x: '저건 배가 아니야. 불빛이 너무 낮아.', t: 'That\u2019s not a ferry. The lights are too low.' },
+        { s: 23.0, e: 24.8, x: '그럼 저건 뭐지?', t: 'Then what is it?' },
+        { s: 25.0, e: 27.2, x: '소리 지르지 마. 뱃사람들이 깨어나.', t: 'Don\u2019t shout. The crew will wake.' },
+        { s: 27.4, e: 29.5, x: '표를 버려. 이제 돌아갈 수 없어.', t: 'Throw away the ticket. We can\u2019t turn back now.' },
+        { s: 29.7, e: 32.0, x: '새벽 두 시, 배는 조용히 떠났다.', t: 'At two in the morning, the ferry left quietly.' },
+        { s: 32.4, e: 35.4, x: '아무도 그 배에 타지 않았다는 이야기가 있어.', t: 'There\u2019s a story that nobody boarded that ferry.' }
+      ]
+    }
+  };
+
+  /* ── DOM handles ─────────────────────────────────────────────── */
+  const $ = (sel) => document.querySelector(sel);
+  const canvas = $('#canvas');
+  const ctx = canvas.getContext('2d');
+  const W = 1280, H = 720;
+  const stageBox = $('#stage-box');
+  const stageWrap = $('#stage-wrap');
+  const playBtn = $('#play-btn');
+  const playLabel = $('#play-label');
+  const restartBtn = $('#restart-btn');
+  const soundBtn = $('#sound-btn');
+  const soundLabel = $('#sound-label');
+  const seekEl = $('#seek');
+  const timeNow = $('#time-now');
+  const timeTotal = $('#time-total');
+  const chapterRail = $('#chapter-rail');
+  const chapterBtns = $('#chapter-btns');
+  const sceneChip = $('#scene-chip');
+  const syncChip = $('#sync-chip');
+  const sceneNote = $('#scene-note');
+  const sceneBtns = Array.from(document.querySelectorAll('.scene-btn'));
+  const traceLog = $('#trace-log');
+  const replayRouteBtn = $('#replay-route');
+  const gateOutput = $('#gate-output');
+  const gateBtns = Array.from(document.querySelectorAll('.gate-btn'));
+  const offsetReadout = $('#offset-readout');
+  const fontInput = $('#font-size');
+  const fontOut = $('#font-size-out');
+  const vposInput = $('#vpos');
+  const vposOut = $('#vpos-out');
+  const ccToggle = $('#cc-toggle');
+  const resetSubsBtn = $('#reset-subs');
+  const searchInput = $('#transcript-search');
+  const searchClear = $('#search-clear');
+  const transcriptList = $('#transcript-list');
+  const trCount = $('#tr-count');
+  const dropzone = $('#dropzone');
+  const fileInput = $('#file-input');
+  const fileStatus = $('#file-status');
+  const exportVttBtn = $('#export-vtt');
+  const exportSrtBtn = $('#export-srt');
+  const exportNote = $('#export-note');
+  const tRoute = $('#t-route'), tLatency = $('#t-latency'), tCache = $('#t-cache'), tCost = $('#t-cost'), tPrivacy = $('#t-privacy');
+
+  /* ── State ───────────────────────────────────────────────────── */
+  const mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const state = {
+    sceneId: 'ink',
+    cues: [],
+    imported: null,
+    playing: false,
+    currentTime: 0,
+    duration: 36,
+    timingOffset: 0,
+    bilingual: 'above',
+    theme: 'frosted',
+    fontScale: 1,
+    vpos: 8,
+    captionsOn: true,
+    search: '',
+    reducedMotion: mqReduce.matches,
+    audioEnabled: false
+  };
+
+  /* ══════════════════════════════════════════════════════════════
+     Shadow DOM subtitle overlay (mirrors extension/overlay.js)
+     ══════════════════════════════════════════════════════════════ */
+  const overlayHost = document.createElement('div');
+  overlayHost.id = 'overlay-host';
+  stageBox.appendChild(overlayHost);
+  const shadow = overlayHost.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `
+    <style>
+      :host {
+        all: initial; position: absolute; inset: 0; display: block; pointer-events: none; z-index: 2;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Hiragino Sans", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK SC", Helvetica, Arial, sans-serif;
+      }
+      .wrap { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; pointer-events: none; opacity: 1; }
+      .wrap.hidden { opacity: 0; }
+      .stack {
+        width: min(92%, 1100px); margin-bottom: var(--vpos, 8%); text-align: center;
+        display: flex; flex-direction: column; align-items: center; gap: .36em;
+        font-size: calc(var(--base, 24px) * var(--scale, 1));
+      }
+      .cue-group { display: flex; flex-direction: column; align-items: center; max-width: 100%; }
+      .line {
+        display: inline-block; max-width: 100%; padding: .18em .5em; border-radius: .35em;
+        line-height: 1.3; letter-spacing: .01em;
+        box-decoration-break: clone; -webkit-box-decoration-break: clone;
+        white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      .src {
+        font-size: max(12px, .72em); color: #ffd479; background: rgba(8, 10, 14, .58);
+        margin-bottom: .25em; text-shadow: 0 1px 2px rgba(0, 0, 0, .9);
+      }
+      .dst {
+        font-size: 1em; font-weight: 500; color: #fff; background: rgba(8, 10, 14, .74);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .9);
+      }
+      .wrap.theme-outline .line {
+        background: transparent;
+        text-shadow: 0 0 4px rgba(0, 0, 0, .98), 0 2px 7px rgba(0, 0, 0, .95),
+          -1.5px -1.5px 0 rgba(0, 0, 0, .92), 1.5px -1.5px 0 rgba(0, 0, 0, .92),
+          -1.5px 1.5px 0 rgba(0, 0, 0, .92), 1.5px 1.5px 0 rgba(0, 0, 0, .92);
+      }
+      .wrap.theme-outline .src { background: transparent; color: #ffd479; font-weight: 600; }
+      .wrap.theme-outline .dst { background: transparent; color: #fff; font-weight: 600; }
+      .wrap.theme-contrast .line {
+        background: #000; color: #fff; border: 2px solid #fff; border-radius: .22em;
+        padding: .2em .55em; text-shadow: none;
+      }
+      .wrap.theme-contrast .src { background: #000; color: #ffe066; border-color: #ffe066; font-weight: 600; }
+      .wrap.theme-contrast .dst { font-weight: 700; }
+      .badge {
+        position: absolute; inset-block-start: 12px; inset-inline-end: 12px;
+        font: 600 10.5px/1.1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: .08em; text-transform: uppercase; color: #d7e0ec;
+        background: rgba(8, 10, 14, .66); border: 1px solid rgba(255, 255, 255, .15);
+        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+        padding: 5px 8px; border-radius: 6px; opacity: 1;
+      }
+      .badge.hidden { opacity: 0; }
+      @media (prefers-reduced-motion: no-preference) {
+        .wrap { transition: opacity .16s ease; }
+      }
+    </style>
+    <div class="wrap hidden theme-frosted" id="wrap"><div class="stack" id="stack"></div></div>
+    <div class="badge" id="badge">library subs</div>
+  `;
+  const overlayWrap = shadow.getElementById('wrap');
+  const overlayStack = shadow.getElementById('stack');
+  const overlayBadge = shadow.getElementById('badge');
+  shadow.getElementById('wrap').style.setProperty('--vpos', '8%');
+  shadow.getElementById('wrap').style.setProperty('--scale', '1');
+  shadow.getElementById('wrap').style.setProperty('--base', '24px');
+
+  function findActiveCues(t) {
+    const hits = [];
+    for (const cue of state.cues) {
+      if (cue.s <= t && t < cue.e) {
+        hits.push(cue);
+        if (hits.length >= 2) break; // dual-cue overlap ceiling
+      }
+    }
+    return hits;
+  }
+
+  let overlayKey = '';
+  function paintOverlay(t) {
+    if (!state.captionsOn) { overlayWrap.classList.add('hidden'); return; }
+    const hits = findActiveCues(t);
+    if (!hits.length) { overlayWrap.classList.add('hidden'); return; }
+    const key = hits.map((c) => c._id).join(',') + '|' + state.bilingual;
+    if (key !== overlayKey) {
+      overlayKey = key;
+      overlayStack.textContent = '';
+      for (const cue of hits) {
+        const group = document.createElement('div');
+        group.className = 'cue-group';
+        const source = (cue.x || '').trim();
+        const target = (cue.t || '').trim();
+        const primary = target || source;
+        const hasSrc = state.bilingual !== 'off' && !!(target && source && target !== source);
+        const mk = (cls, text) => {
+          const d = document.createElement('span');
+          d.className = 'line ' + cls;
+          d.textContent = text;
+          return d;
+        };
+        if (state.bilingual === 'below') {
+          if (primary) group.appendChild(mk('dst', primary));
+          if (hasSrc) group.appendChild(mk('src', source));
+        } else {
+          if (hasSrc) group.appendChild(mk('src', source));
+          if (primary) group.appendChild(mk('dst', primary));
+        }
+        overlayStack.appendChild(group);
+      }
+    }
+    overlayWrap.classList.remove('hidden');
+  }
+
+  function applyOverlayStyle() {
+    overlayWrap.classList.remove('theme-frosted', 'theme-outline', 'theme-contrast');
+    overlayWrap.classList.add('theme-' + state.theme);
+    overlayWrap.style.setProperty('--vpos', state.vpos + '%');
+    overlayWrap.style.setProperty('--scale', String(state.fontScale));
+  }
+
+  function updateBaseFont() {
+    const w = stageBox.clientWidth || 960;
+    const px = Math.max(15, Math.min(46, Math.round(w * 0.027)));
+    overlayWrap.style.setProperty('--base', px + 'px');
+  }
+
+  function setProvenance(label) {
+    overlayBadge.textContent = label;
+    overlayBadge.classList.toggle('hidden', !label);
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     Procedural cinema canvas
+     ══════════════════════════════════════════════════════════════ */
+  function seeded(n) {
+    const v = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return v - Math.floor(v);
+  }
+  function makeCanvas() {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    return c;
+  }
+
+  const RAIN_INK = Array.from({ length: 138 }, (_, i) => ({
+    x: seeded(i + 1), y: seeded(i + 31), len: 16 + seeded(i + 61) * 34,
+    speed: 0.55 + seeded(i + 91) * 0.7, alpha: 0.08 + seeded(i + 121) * 0.24, w: 1 + seeded(i + 151) * 0.7
+  }));
+  const RAIN_FERRY = Array.from({ length: 96 }, (_, i) => ({
+    x: seeded(i + 501), y: seeded(i + 531), len: 14 + seeded(i + 561) * 28,
+    speed: 0.5 + seeded(i + 591) * 0.6, alpha: 0.06 + seeded(i + 621) * 0.2, w: 1 + seeded(i + 651) * 0.6
+  }));
+  const STARS = Array.from({ length: 140 }, (_, i) => ({
+    x: seeded(i + 701) * W, y: seeded(i + 741) * H * 0.82, r: 0.6 + seeded(i + 771) * 1.5,
+    a: 0.25 + seeded(i + 801) * 0.55, tw: 0.4 + seeded(i + 831) * 1.4,
+    phase: seeded(i + 861) * 6.283, warm: seeded(i + 891) > 0.78
+  }));
+  const DUST_ORB = Array.from({ length: 26 }, (_, i) => ({
+    x: seeded(i + 901), y: seeded(i + 931), v: (seeded(i + 961) - 0.5) * 0.02,
+    r: 1 + seeded(i + 991) * 1.6, a: 0.12 + seeded(i + 1021) * 0.25, ph: seeded(i + 1051) * 6.283
+  }));
+
+  function ridge(x, pts, color, alpha) {
+    x.save();
+    x.globalAlpha = alpha;
+    x.fillStyle = color;
+    x.beginPath();
+    x.moveTo(0, H);
+    x.lineTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2;
+      const my = (pts[i][1] + pts[i + 1][1]) / 2;
+      x.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    }
+    const n = pts.length;
+    x.quadraticCurveTo(pts[n - 2][0], pts[n - 2][1], pts[n - 1][0], pts[n - 1][1]);
+    x.lineTo(W, H);
+    x.closePath();
+    x.fill();
+    x.restore();
+  }
+
+  function buildInkBase() {
+    const c = makeCanvas(), x = c.getContext('2d');
+    let g = x.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#04070e'); g.addColorStop(0.42, '#0a141d'); g.addColorStop(0.68, '#16272e'); g.addColorStop(1, '#070d12');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+
+    // cool moon haze + disc
+    let rg = x.createRadialGradient(250, 165, 8, 250, 165, 390);
+    rg.addColorStop(0, 'rgba(178, 214, 224, .2)'); rg.addColorStop(0.42, 'rgba(130, 180, 196, .07)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = rg; x.fillRect(0, 0, W, 540);
+    x.fillStyle = 'rgba(214, 234, 238, .26)';
+    x.beginPath(); x.arc(250, 160, 33, 0, Math.PI * 2); x.fill();
+
+    // ink-wash mountain layers
+    ridge(x, [[0, 332], [170, 268], [340, 318], [520, 240], [700, 310], [880, 238], [1060, 300], [1200, 262], [1280, 290]], '#142530', 0.88);
+    ridge(x, [[0, 410], [160, 342], [320, 392], [500, 326], [680, 398], [860, 338], [1040, 390], [1180, 352], [1280, 380]], '#0e1a22', 0.95);
+    ridge(x, [[0, 470], [200, 430], [420, 462], [640, 436], [860, 470], [1080, 440], [1280, 462]], '#081116', 1);
+
+    // water
+    let wg = x.createLinearGradient(0, 468, 0, H);
+    wg.addColorStop(0, '#0d1b22'); wg.addColorStop(0.35, '#071017'); wg.addColorStop(1, '#03070b');
+    x.fillStyle = wg; x.fillRect(0, 468, W, H - 468);
+    x.fillStyle = 'rgba(170, 205, 216, .12)'; x.fillRect(0, 467, W, 2);
+
+    // old arched footbridge silhouette (left → centre)
+    x.fillStyle = '#050a0e';
+    x.beginPath();
+    x.moveTo(0, 518);
+    x.quadraticCurveTo(300, 460, 640, 518);
+    x.lineTo(640, 548);
+    x.quadraticCurveTo(300, 490, 0, 556);
+    x.closePath();
+    x.fill();
+    // railing posts along the bridge curve
+    for (let i = 0; i <= 8; i++) {
+      const u = i / 8;
+      const bx = 30 + u * 570;
+      const by = (1 - u) * (1 - u) * 518 + 2 * (1 - u) * u * 460 + u * u * 518;
+      x.fillRect(bx, by - 15, 4, 16);
+    }
+    // bridge reflection
+    x.save(); x.globalAlpha = 0.35; x.fillStyle = '#03060a';
+    x.beginPath(); x.moveTo(0, 558); x.quadraticCurveTo(300, 498, 640, 552); x.lineTo(640, 566); x.quadraticCurveTo(300, 514, 0, 574); x.closePath(); x.fill();
+    x.restore();
+
+    // right-hand pavilion eave + pillar + hanging lantern
+    x.fillStyle = '#04080c';
+    x.beginPath();
+    x.moveTo(1280, 248); x.quadraticCurveTo(1150, 280, 1046, 332);
+    x.quadraticCurveTo(1088, 348, 1132, 342); x.lineTo(1142, 394); x.lineTo(1280, 422); x.closePath(); x.fill();
+    x.fillRect(1148, 340, 16, 210);
+    x.strokeStyle = '#02050a'; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(1052, 330); x.lineTo(1010, 342); x.stroke();
+    // lantern body
+    let lg = x.createLinearGradient(994, 344, 1026, 392);
+    lg.addColorStop(0, '#ffe0a8'); lg.addColorStop(0.55, '#ffb454'); lg.addColorStop(1, '#e5862e');
+    x.fillStyle = lg; x.beginPath(); x.ellipse(1010, 366, 20, 26, 0, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#1a0f06'; x.fillRect(1002, 338, 16, 5); x.fillRect(1003, 390, 14, 5);
+    x.strokeStyle = '#ffb454'; x.lineWidth = 2; x.beginPath(); x.moveTo(1010, 395); x.lineTo(1010, 422); x.stroke();
+
+    return c;
+  }
+
+  function buildOrbitalBase() {
+    const c = makeCanvas(), x = c.getContext('2d');
+    let g = x.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#02040a'); g.addColorStop(0.5, '#070d1e'); g.addColorStop(1, '#0d1730');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+
+    let ng = x.createRadialGradient(250, 180, 10, 250, 180, 480);
+    ng.addColorStop(0, 'rgba(70, 110, 255, .14)'); ng.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = ng; x.fillRect(0, 0, 760, 560);
+    ng = x.createRadialGradient(1060, 110, 10, 1060, 110, 520);
+    ng.addColorStop(0, 'rgba(110, 231, 200, .08)'); ng.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = ng; x.fillRect(540, 0, 740, 580);
+    ng = x.createRadialGradient(760, 520, 10, 760, 520, 420);
+    ng.addColorStop(0, 'rgba(255, 180, 84, .06)'); ng.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = ng; x.fillRect(340, 100, 840, 620);
+
+    const px = 930, py = 665, R = 440;
+    let halo = x.createRadialGradient(px, py, R * 0.85, px, py, R * 1.2);
+    halo.addColorStop(0, 'rgba(90, 180, 255, 0)'); halo.addColorStop(0.7, 'rgba(110, 200, 255, .2)'); halo.addColorStop(1, 'rgba(110, 200, 255, 0)');
+    x.fillStyle = halo; x.beginPath(); x.arc(px, py, R * 1.22, 0, Math.PI * 2); x.fill();
+
+    let pg = x.createRadialGradient(px - R * 0.55, py - R * 0.7, R * 0.1, px, py, R);
+    pg.addColorStop(0, '#1c3156'); pg.addColorStop(0.36, '#0d1930'); pg.addColorStop(0.74, '#060b17'); pg.addColorStop(1, '#03050b');
+    x.fillStyle = pg; x.beginPath(); x.arc(px, py, R, 0, Math.PI * 2); x.fill();
+
+    x.save();
+    x.beginPath(); x.arc(px, py, R - 1, 0, Math.PI * 2); x.clip();
+    for (let i = 0; i < 7; i++) {
+      x.strokeStyle = 'rgba(120, 180, 255, ' + (0.045 + i * 0.008) + ')';
+      x.lineWidth = 10 + i * 7;
+      x.beginPath();
+      x.ellipse(px - 40, py - R + 130 + i * 78, R * 1.05, 44 + i * 6, -0.14, 0, Math.PI * 2);
+      x.stroke();
+    }
+    let sh = x.createLinearGradient(px - R, py - R, px + R, py + R);
+    sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(0.55, 'rgba(2,4,10,.26)'); sh.addColorStop(1, 'rgba(2,4,10,.84)');
+    x.fillStyle = sh; x.fillRect(px - R, py - R, R * 2, R * 2);
+    x.restore();
+
+    x.save();
+    x.lineCap = 'round';
+    const rim = x.createLinearGradient(px - R, py - R, px, py);
+    rim.addColorStop(0, 'rgba(160, 232, 255, .88)'); rim.addColorStop(0.5, 'rgba(110, 200, 255, .36)'); rim.addColorStop(1, 'rgba(110, 200, 255, 0)');
+    x.strokeStyle = rim; x.lineWidth = 4; x.shadowColor = 'rgba(110, 210, 255, .8)'; x.shadowBlur = 28;
+    x.beginPath(); x.arc(px, py, R - 2, Math.PI * 0.92, Math.PI * 1.62); x.stroke();
+    x.restore();
+
+    // orbital ring + station silhouette
+    x.save();
+    x.translate(640, 330); x.rotate(-0.28);
+    x.strokeStyle = 'rgba(140, 210, 255, .2)'; x.lineWidth = 2;
+    x.beginPath(); x.ellipse(0, 0, 520, 150, 0, 0, Math.PI * 2); x.stroke();
+    x.strokeStyle = 'rgba(110, 231, 168, .36)'; x.lineWidth = 3;
+    x.beginPath(); x.ellipse(0, 0, 520, 150, 0, Math.PI * 1.08, Math.PI * 1.52); x.stroke();
+    x.save();
+    x.translate(-520, 0);
+    x.fillStyle = '#0a101c'; x.strokeStyle = 'rgba(180, 220, 255, .4)'; x.lineWidth = 1.2;
+    x.fillRect(-10, -5, 20, 10); x.fillRect(-32, -11, 18, 7); x.fillRect(14, -11, 18, 7);
+    x.strokeRect(-10, -5, 20, 10);
+    x.fillStyle = 'rgba(255, 180, 84, .9)'; x.beginPath(); x.arc(0, 0, 2.2, 0, Math.PI * 2); x.fill();
+    x.restore();
+    x.restore();
+
+    // distant moonlet
+    x.fillStyle = 'rgba(200, 220, 240, .16)';
+    x.beginPath(); x.arc(210, 216, 15, 0, Math.PI * 2); x.fill();
+
+    let tg = x.createLinearGradient(0, 0, 0, 150);
+    tg.addColorStop(0, 'rgba(0,0,0,.36)'); tg.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = tg; x.fillRect(0, 0, W, 150);
+    return c;
+  }
+
+  function buildFerryBase() {
+    const c = makeCanvas(), x = c.getContext('2d');
+    let g = x.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#03060c'); g.addColorStop(0.42, '#091320'); g.addColorStop(0.66, '#11202c'); g.addColorStop(1, '#04080d');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+
+    let hz = x.createRadialGradient(640, 470, 20, 640, 470, 560);
+    hz.addColorStop(0, 'rgba(120, 170, 190, .16)'); hz.addColorStop(0.5, 'rgba(90, 130, 150, .06)'); hz.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = hz; x.fillRect(0, 160, W, 500);
+
+    // distant harbour skyline
+    x.fillStyle = '#070e16';
+    const bl = [[0, 470], [0, 430], [70, 430], [70, 452], [110, 452], [110, 410], [150, 410], [150, 446], [210, 446], [210, 424], [250, 424], [250, 462], [330, 462], [330, 438], [380, 438], [380, 468], [430, 468], [430, 450], [480, 450], [480, 470]];
+    x.beginPath(); x.moveTo(0, H);
+    bl.forEach(([bx, by]) => x.lineTo(bx, by));
+    x.lineTo(520, H); x.closePath(); x.fill();
+
+    for (let i = 0; i < 18; i++) {
+      const lx = 22 + seeded(i + 11) * 380;
+      const ly = 416 + seeded(i + 23) * 40;
+      const warm = seeded(i + 7) > 0.35;
+      x.fillStyle = warm ? 'rgba(255, 196, 120, ' + (0.35 + seeded(i) * 0.4) + ')' : 'rgba(140, 220, 235, ' + (0.25 + seeded(i + 2) * 0.3) + ')';
+      x.fillRect(lx, ly, 2.5, 2);
+    }
+
+    // water
+    let wg = x.createLinearGradient(0, 468, 0, H);
+    wg.addColorStop(0, '#0b1822'); wg.addColorStop(0.3, '#07111a'); wg.addColorStop(1, '#020509');
+    x.fillStyle = wg; x.fillRect(0, 468, W, H - 468);
+    x.fillStyle = 'rgba(160, 200, 215, .14)'; x.fillRect(0, 467, W, 2);
+
+    // ferry silhouette
+    x.fillStyle = '#04080d';
+    x.beginPath(); x.moveTo(470, 470); x.lineTo(520, 502); x.lineTo(960, 502); x.lineTo(1010, 464); x.closePath(); x.fill();
+    x.fillRect(540, 438, 400, 34);
+    x.fillRect(596, 404, 290, 36);
+    x.fillRect(660, 376, 160, 30);
+    x.fillRect(732, 330, 10, 48);
+    x.fillRect(704, 352, 66, 4);
+    x.strokeStyle = 'rgba(140, 180, 200, .18)'; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(470, 470); x.lineTo(1010, 464); x.stroke();
+
+    // lit cabin windows
+    const windows = [
+      [566, 450], [592, 450], [618, 450], [644, 450], [670, 450], [696, 450], [722, 450], [748, 450],
+      [774, 450], [800, 450], [826, 450], [852, 450], [878, 450], [904, 450],
+      [620, 416], [654, 416], [688, 416], [722, 416], [756, 416], [790, 416], [824, 416], [858, 416],
+      [686, 388], [716, 388], [746, 388], [776, 388], [802, 388]
+    ];
+    for (const [wx, wy] of windows) {
+      if (seeded(wx * 0.7 + wy) <= 0.25) continue;
+      const warm = seeded(wx + wy * 2) > 0.18;
+      x.fillStyle = warm ? 'rgba(255, 205, 130, .82)' : 'rgba(150, 226, 240, .6)';
+      x.fillRect(wx, wy, 8, 5);
+    }
+    // masthead beacon
+    x.fillStyle = '#ff6b5e'; x.beginPath(); x.arc(737, 328, 3.2, 0, Math.PI * 2); x.fill();
+
+    // foreground pier + lamp post
+    x.fillStyle = '#03060a';
+    x.beginPath(); x.moveTo(0, 520); x.lineTo(250, 520); x.lineTo(280, 540); x.lineTo(280, 552); x.lineTo(0, 552); x.closePath(); x.fill();
+    x.fillRect(0, 552, 20, 168);
+    x.fillRect(96, 380, 8, 172);
+    x.beginPath(); x.moveTo(70, 380); x.quadraticCurveTo(100, 356, 130, 380); x.closePath(); x.fill();
+    x.fillStyle = 'rgba(255, 204, 130, .95)'; x.beginPath(); x.ellipse(100, 386, 7, 5, 0, 0, Math.PI * 2); x.fill();
+    let lgg = x.createRadialGradient(100, 388, 2, 100, 388, 170);
+    lgg.addColorStop(0, 'rgba(255, 196, 116, .28)'); lgg.addColorStop(1, 'rgba(255, 180, 84, 0)');
+    x.fillStyle = lgg; x.beginPath(); x.arc(100, 388, 170, 0, Math.PI * 2); x.fill();
+    return c;
+  }
+
+  const baseCache = {};
+  function getBase(id) {
+    if (!baseCache[id]) baseCache[id] = id === 'ink' ? buildInkBase() : id === 'orbital' ? buildOrbitalBase() : buildFerryBase();
+    return baseCache[id];
+  }
+
+  let finishCanvas = null;
+  function getFinish() {
+    if (finishCanvas) return finishCanvas;
+    const c = makeCanvas(), x = c.getContext('2d');
+    let v = x.createRadialGradient(W / 2, H * 0.46, H * 0.24, W / 2, H * 0.5, H * 0.86);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(0.72, 'rgba(0,0,0,.18)'); v.addColorStop(1, 'rgba(0,0,0,.68)');
+    x.fillStyle = v; x.fillRect(0, 0, W, H);
+    let b = x.createLinearGradient(0, H * 0.68, 0, H);
+    b.addColorStop(0, 'rgba(2,4,8,0)'); b.addColorStop(0.72, 'rgba(2,4,8,.3)'); b.addColorStop(1, 'rgba(2,4,8,.72)');
+    x.fillStyle = b; x.fillRect(0, H * 0.68, W, H * 0.32);
+    let tp = x.createLinearGradient(0, 0, 0, 92);
+    tp.addColorStop(0, 'rgba(2,4,8,.5)'); tp.addColorStop(1, 'rgba(2,4,8,0)');
+    x.fillStyle = tp; x.fillRect(0, 0, W, 92);
+    for (let i = 0; i < 1500; i++) {
+      const gx = seeded(i * 1.7 + 3) * W, gy = seeded(i * 2.3 + 11) * H;
+      x.fillStyle = seeded(i + 50) > 0.5 ? 'rgba(255,255,255,.025)' : 'rgba(0,0,0,.05)';
+      x.fillRect(gx, gy, 1.4, 1.4);
+    }
+    finishCanvas = c;
+    return c;
+  }
+
+  function drawInkDynamic(x, t) {
+    const mist = (cx, cy, rx, ry, a) => {
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, rx);
+      g.addColorStop(0, 'rgba(178,214,224,' + a + ')'); g.addColorStop(1, 'rgba(178,214,224,0)');
+      x.fillStyle = g; x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); x.fill();
+    };
+    mist(240 + Math.sin(t * 0.12) * 60, 360, 420, 70, 0.07);
+    mist(900 + Math.cos(t * 0.1) * 50, 430, 360, 56, 0.055);
+
+    const pulse = 0.24 + 0.05 * Math.sin(t * 1.7) + 0.02 * Math.sin(t * 4.3);
+    const lg = x.createRadialGradient(1010, 366, 4, 1010, 366, 290);
+    lg.addColorStop(0, 'rgba(255, 196, 116, ' + (pulse + 0.22) + ')');
+    lg.addColorStop(0.3, 'rgba(255, 170, 78, ' + (pulse * 0.55) + ')');
+    lg.addColorStop(1, 'rgba(255, 160, 60, 0)');
+    x.fillStyle = lg; x.beginPath(); x.arc(1010, 366, 290, 0, Math.PI * 2); x.fill();
+
+    x.save(); x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 7; i++) {
+      const yy = 520 + i * 20;
+      const ww = 120 - i * 10 + Math.sin(t * 1.2 + i) * 10;
+      const a = Math.max(0, 0.05 + 0.03 * Math.sin(t * 1.8 + i * 1.3));
+      x.fillStyle = 'rgba(255,175,90,' + a + ')';
+      x.beginPath(); x.ellipse(1010 + Math.sin(t * 0.6 + i) * 8, yy, ww, 3, 0, 0, Math.PI * 2); x.fill();
+    }
+    x.restore();
+
+    for (let i = 0; i < 18; i++) {
+      const yy = 486 + i * 12 + seeded(i) * 6;
+      const xx = ((seeded(i + 40) * W + t * (8 + seeded(i + 7) * 14)) % (W + 240)) - 120;
+      const ww = 40 + seeded(i + 90) * 120;
+      const a = Math.max(0, 0.025 + 0.035 * seeded(i + 3) * (0.6 + 0.4 * Math.sin(t * 0.9 + i)));
+      x.fillStyle = 'rgba(190,222,232,' + a + ')';
+      x.fillRect(xx, yy, ww, 1.2);
+    }
+
+    x.save(); x.lineCap = 'round';
+    for (const d of RAIN_INK) {
+      const yy = ((d.y + t * d.speed * 0.55) % 1.16 - 0.08) * (H + 100);
+      const xx = ((d.x + t * 0.012 * d.speed) % 1.2 - 0.1) * W;
+      x.strokeStyle = 'rgba(202,228,240,' + d.alpha + ')';
+      x.lineWidth = d.w;
+      x.beginPath(); x.moveTo(xx, yy); x.lineTo(xx - d.len * 0.24, yy + d.len); x.stroke();
+    }
+    x.restore();
+
+    for (let i = 0; i < 7; i++) {
+      const ph = (t * 0.12 + seeded(i + 5)) % 1;
+      const ex = 994 + Math.sin(t * 0.9 + i * 2.1) * 22 + ph * 10;
+      const ey = 380 - ph * 90;
+      x.fillStyle = 'rgba(255,198,120,' + ((1 - ph) * 0.5) + ')';
+      x.beginPath(); x.arc(ex, ey, 1.6, 0, Math.PI * 2); x.fill();
+    }
+  }
+
+  function drawOrbitalDynamic(x, t) {
+    for (const s of STARS) {
+      const tw = 0.55 + 0.45 * Math.sin(t * s.tw + s.phase);
+      x.fillStyle = 'rgba(' + (s.warm ? '255,226,190' : '206,228,255') + ',' + (s.a * tw).toFixed(3) + ')';
+      x.beginPath(); x.arc(s.x, s.y, s.r, 0, Math.PI * 2); x.fill();
+    }
+    for (const d of DUST_ORB) {
+      const xx = ((d.x + t * d.v + 0.2) % 1.2 - 0.1) * W;
+      const yy = d.y * H + Math.sin(t * 0.4 + d.ph) * 6;
+      x.fillStyle = 'rgba(170,210,255,' + d.a + ')';
+      x.fillRect(xx, yy, d.r, d.r);
+    }
+    x.save(); x.translate(930, 665); x.rotate(t * 0.32);
+    x.strokeStyle = 'rgba(110, 231, 168, .26)'; x.lineWidth = 2.5;
+    x.beginPath(); x.arc(0, 0, 478, -0.5, 0.1); x.stroke();
+    x.restore();
+
+    // slow ship light drifting past the limb
+    const sx = 300 + Math.sin(t * 0.22) * 90;
+    const sy = 214 + Math.cos(t * 0.17) * 26;
+    const sg = x.createRadialGradient(sx, sy, 0, sx, sy, 36);
+    sg.addColorStop(0, 'rgba(255, 200, 124, .9)'); sg.addColorStop(0.25, 'rgba(255, 180, 84, .35)'); sg.addColorStop(1, 'rgba(255, 180, 84, 0)');
+    x.fillStyle = sg; x.beginPath(); x.arc(sx, sy, 36, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#ffe4b8'; x.beginPath(); x.arc(sx, sy, 2.2, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = 'rgba(190, 220, 255, .35)'; x.lineWidth = 1.5;
+    x.beginPath(); x.moveTo(sx - 9, sy + 3); x.lineTo(sx + 8, sy + 2); x.stroke();
+  }
+
+  function drawFerryDynamic(x, t) {
+    // blinking red beacon + halo
+    const bp = 0.4 + 0.45 * Math.pow(Math.max(0, Math.sin(t * 1.9)), 6);
+    let bg = x.createRadialGradient(737, 328, 1, 737, 328, 92);
+    bg.addColorStop(0, 'rgba(255, 110, 96, ' + (0.4 + bp * 0.35) + ')'); bg.addColorStop(1, 'rgba(255,110,96,0)');
+    x.fillStyle = bg; x.beginPath(); x.arc(737, 328, 92, 0, Math.PI * 2); x.fill();
+    x.fillStyle = 'rgba(255, 150, 136, ' + (0.55 + bp * 0.45) + ')';
+    x.beginPath(); x.arc(737, 328, 3.4, 0, Math.PI * 2); x.fill();
+
+    // swaying dock lamp glow
+    const lp = 0.24 + 0.04 * Math.sin(t * 1.4);
+    let lgg = x.createRadialGradient(100, 388, 2, 100, 388, 220);
+    lgg.addColorStop(0, 'rgba(255, 196, 116, ' + (lp + 0.1) + ')'); lgg.addColorStop(1, 'rgba(255, 180, 84, 0)');
+    x.fillStyle = lgg; x.beginPath(); x.arc(100, 388, 220, 0, Math.PI * 2); x.fill();
+
+    // water reflections
+    x.save(); x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 14; i++) {
+      const rx = 560 + i * 30 + Math.sin(t * 1.1 + i) * 4;
+      const baseA = 0.05 + 0.05 * seeded(i + 31);
+      const hh = 26 + seeded(i + 77) * 50;
+      const wob = 0.6 + 0.4 * Math.sin(t * 1.6 + i * 1.7);
+      const rg = x.createLinearGradient(0, 508, 0, 508 + hh);
+      rg.addColorStop(0, 'rgba(255, 198, 122, ' + (baseA * wob).toFixed(3) + ')'); rg.addColorStop(1, 'rgba(255, 198, 122, 0)');
+      x.fillStyle = rg; x.fillRect(rx, 508, 5 + seeded(i) * 5, hh);
+    }
+    for (let i = 0; i < 8; i++) {
+      const rx = 737 + (i - 3.5) * 7 + Math.sin(t * 1.4 + i) * 3;
+      const hh = 54 + i * 6;
+      const rg = x.createLinearGradient(0, 506, 0, 506 + hh);
+      rg.addColorStop(0, 'rgba(255, 110, 96, ' + (0.16 + 0.06 * Math.sin(t * 2 + i)).toFixed(3) + ')'); rg.addColorStop(1, 'rgba(255, 110, 96, 0)');
+      x.fillStyle = rg; x.fillRect(rx, 506, 3, hh);
+    }
+    const lr = x.createLinearGradient(0, 556, 0, 680);
+    lr.addColorStop(0, 'rgba(255, 198, 122, ' + (0.16 + 0.04 * Math.sin(t * 1.8)) + ')'); lr.addColorStop(1, 'rgba(255, 198, 122, 0)');
+    x.fillStyle = lr; x.fillRect(96, 556, 10, 124);
+    x.restore();
+
+    // fog bands
+    const fog = (cx, cy, rx, ry, a) => {
+      const g = x.createRadialGradient(cx, cy, 0, cx, cy, rx);
+      g.addColorStop(0, 'rgba(160, 194, 208, ' + a + ')'); g.addColorStop(1, 'rgba(160,194,208,0)');
+      x.fillStyle = g; x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); x.fill();
+    };
+    fog(((t * 8) % 1700) - 200, 470, 420, 60, 0.07);
+    fog(1000 - ((t * 6) % 1500), 440, 380, 54, 0.055);
+
+    x.save(); x.lineCap = 'round';
+    for (const d of RAIN_FERRY) {
+      const yy = ((d.y + t * d.speed * 0.55) % 1.16 - 0.08) * (H + 100);
+      const xx = ((d.x + t * 0.012 * d.speed) % 1.2 - 0.1) * W;
+      x.strokeStyle = 'rgba(190,216,228,' + d.alpha + ')';
+      x.lineWidth = d.w;
+      x.beginPath(); x.moveTo(xx, yy); x.lineTo(xx - d.len * 0.24, yy + d.len); x.stroke();
+    }
+    x.restore();
+
+    // dock lamp bokeh
+    for (let i = 0; i < 6; i++) {
+      const bx = 60 + seeded(i + 4) * 220, by = 420 + seeded(i + 9) * 70;
+      x.fillStyle = 'rgba(255,198,122,' + (0.06 + 0.04 * seeded(i)) + ')';
+      x.beginPath(); x.arc(bx, by, 10 + seeded(i + 3) * 14, 0, Math.PI * 2); x.fill();
+    }
+  }
+
+  function drawWaveform(x, t, sc) {
+    let env = 0.62 + 0.18 * Math.sin(t * 1.3) + 0.1 * Math.sin(t * 2.7 + 0.6);
+    const q = sc.quiet;
+    if (t >= q[0] - 0.25 && t <= q[1] + 0.25) {
+      const inQ = t > q[0] && t < q[1];
+      env = inQ ? 0.045 + 0.02 * Math.sin(t * 2.2) : env * 0.35;
+    }
+    env = Math.max(0.03, env);
+    const n = 128, pad = 24, usable = W - pad * 2, step = usable / n;
+    const baseY = H - 14;
+    x.save();
+    x.fillStyle = 'rgba(' + sc.wave + ', .36)';
+    for (let i = 0; i < n; i++) {
+      const nz = Math.abs(Math.sin(i * 12.9898 + t * 3.1) + Math.sin(i * 4.1414 - t * 2.3)) * 0.5;
+      const amp = (0.16 + 0.84 * nz) * env;
+      const bh = 2 + amp * 31;
+      x.globalAlpha = 0.55 + 0.35 * amp;
+      x.fillRect(pad + i * step, baseY - bh, Math.max(2, step - 5), bh);
+    }
+    x.restore();
+  }
+
+  function drawTitleCard(x, time, sc) {
+    const a = time < 0.25 ? 0 : time < 1.1 ? (time - 0.25) / 0.85 : time < 3.7 ? 1 : time < 4.7 ? Math.max(0, (4.7 - time) / 1.0) : 0;
+    if (a <= 0.001) return;
+    x.save();
+    x.globalAlpha = a;
+    x.shadowColor = 'rgba(0,0,0,.82)';
+    x.shadowBlur = 18;
+    const tx = 84;
+    const hasLS = ('letterSpacing' in x);
+    x.fillStyle = 'rgba(255, 208, 138, .92)';
+    x.font = '600 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    if (hasLS) x.letterSpacing = '3px';
+    x.fillText(sc.titleKicker, tx, 258);
+    x.fillStyle = 'rgba(255, 180, 84, .92)';
+    x.fillRect(tx, 274, 46, 2);
+    x.fillStyle = '#f6f8fc';
+    x.font = '700 64px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif';
+    if (hasLS) x.letterSpacing = '5px';
+    x.fillText(sc.titleUpper, tx, 344);
+    x.fillStyle = 'rgba(190, 204, 222, .8)';
+    x.font = '500 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    if (hasLS) x.letterSpacing = '2px';
+    x.fillText(sc.titleMeta, tx, 378);
+    if (hasLS) x.letterSpacing = '0px';
+    x.restore();
+  }
+
+  function renderCanvas(sceneId, time) {
+    const sc = SCENES[sceneId];
+    const decorT = state.reducedMotion ? 3.6 : time;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(getBase(sceneId), 0, 0);
+    if (sceneId === 'ink') drawInkDynamic(ctx, decorT);
+    else if (sceneId === 'orbital') drawOrbitalDynamic(ctx, decorT);
+    else drawFerryDynamic(ctx, decorT);
+    drawWaveform(ctx, decorT, sc);
+    drawTitleCard(ctx, time, sc);
+    ctx.drawImage(getFinish(), 0, 0);
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     Playback, transport & frame painting (zero idle rAF)
+     ══════════════════════════════════════════════════════════════ */
+  let rafId = 0, traceToken = 0, routeTimers = [];
+  let playAnchor = 0, playFrom = 0;
+
+  function fmt(sec) {
+    sec = Math.max(0, sec);
+    const total = Math.floor(sec);
+    const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+    const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+    return h > 0 ? h + ':' + mm + ':' + ss : mm + ':' + ss;
+  }
+  function signed1(n) {
+    return (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(1);
+  }
+  function signed2(n) {
+    return (n >= 0 ? '+' : '−') + Math.abs(n).toFixed(2);
+  }
+
+  function paintFrame() {
+    renderCanvas(state.sceneId, state.currentTime);
+    paintOverlay(state.currentTime - state.timingOffset);
+    updateTimeUI();
+    updateActiveRows();
+  }
+
+  function updateTimeUI() {
+    timeNow.textContent = fmt(state.currentTime);
+    timeTotal.textContent = fmt(state.duration);
+    if (document.activeElement !== seekEl || !scrubbing) {
+      seekEl.value = String(state.currentTime);
+    }
+  }
+
+  let scrubbing = false;
+  function seekTo(time) {
+    state.currentTime = Math.max(0, Math.min(state.duration, time));
+    if (state.playing) { playAnchor = performance.now(); playFrom = state.currentTime; }
+    paintFrame();
+  }
+
+  function updatePlayButton() {
+    playLabel.textContent = state.playing ? 'Pause' : 'Play';
+    playBtn.setAttribute('aria-label', state.playing ? 'Pause' : 'Play');
+    playBtn.dataset.playing = state.playing ? 'true' : 'false';
+  }
+
+  function tick(now) {
+    if (!state.playing) { rafId = 0; return; }
+    const t = playFrom + (now - playAnchor) / 1000;
+    if (t >= state.duration) {
+      state.currentTime = state.duration;
+      state.playing = false;
+      rafId = 0;
+      updatePlayButton();
+      updateAudioGain();
+      paintFrame();
+      return;
+    }
+    state.currentTime = t;
+    paintFrame();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function play() {
+    if (state.playing) return;
+    if (state.currentTime >= state.duration - 0.03) state.currentTime = 0;
+    state.playing = true;
+    playAnchor = performance.now();
+    playFrom = state.currentTime;
+    updatePlayButton();
+    updateAudioGain();
+    if (!rafId) rafId = requestAnimationFrame(tick);
+  }
+
+  function pause() {
+    if (!state.playing) return;
+    state.playing = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    updatePlayButton();
+    updateAudioGain();
+    paintFrame();
+  }
+
+  function togglePlay() { if (state.playing) pause(); else play(); }
+
+  playBtn.addEventListener('click', togglePlay);
+  restartBtn.addEventListener('click', () => {
+    seekTo(0);
+    if (!state.playing) paintFrame();
+  });
+  seekEl.addEventListener('pointerdown', () => { scrubbing = true; });
+  seekEl.addEventListener('pointerup', () => { scrubbing = false; });
+  seekEl.addEventListener('pointercancel', () => { scrubbing = false; });
+  seekEl.addEventListener('input', () => {
+    const v = parseFloat(seekEl.value);
+    if (Number.isFinite(v)) seekTo(v);
+  });
+  seekEl.addEventListener('change', () => { scrubbing = false; });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (state.playing) {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        state.currentTime = Math.min(state.duration, playFrom + (performance.now() - playAnchor) / 1000);
+      }
+    } else if (state.playing && !rafId) {
+      playAnchor = performance.now();
+      playFrom = state.currentTime;
+      rafId = requestAnimationFrame(tick);
+    }
+  });
+
+  /* ── Optional WebAudio ambience (only after a user click) ────── */
+  let audio = null;
+  function ensureAudio() {
+    if (audio) return audio;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      const ctx2 = new AC();
+      const master = ctx2.createGain();
+      master.gain.value = 0;
+      master.connect(ctx2.destination);
+      const buf = ctx2.createBuffer(1, ctx2.sampleRate * 2, ctx2.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.02 * white) / 1.02;
+        data[i] = last * 3.2;
+      }
+      const noise = ctx2.createBufferSource();
+      noise.buffer = buf; noise.loop = true;
+      const filt = ctx2.createBiquadFilter();
+      filt.type = 'lowpass'; filt.frequency.value = 1050;
+      const noiseGain = ctx2.createGain(); noiseGain.gain.value = 0.5;
+      noise.connect(filt).connect(noiseGain).connect(master);
+      noise.start();
+      const padGain = ctx2.createGain(); padGain.gain.value = 0.055; padGain.connect(master);
+      const o1 = ctx2.createOscillator(); o1.type = 'sine'; o1.frequency.value = 110;
+      const o2 = ctx2.createOscillator(); o2.type = 'sine'; o2.frequency.value = 164.81; o2.detune.value = 4;
+      o1.connect(padGain); o2.connect(padGain); o1.start(); o2.start();
+      audio = { ctx: ctx2, master };
+      return audio;
+    } catch (_) {
+      return null;
+    }
+  }
+  function updateAudioGain() {
+    if (!audio) return;
+    const target = state.audioEnabled && state.playing ? 0.2 : 0.0;
+    try { audio.master.gain.setTargetAtTime(target, audio.ctx.currentTime, 0.12); } catch (_) {}
+  }
+  function chime(freq) {
+    if (!state.audioEnabled) return;
+    const a = ensureAudio();
+    if (!a) return;
+    try {
+      const t = a.ctx.currentTime;
+      const o = a.ctx.createOscillator(); o.type = 'sine'; o.frequency.value = freq;
+      const g = a.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.11, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+      o.connect(g).connect(a.ctx.destination);
+      o.start(t); o.stop(t + 0.95);
+    } catch (_) {}
+  }
+  soundBtn.addEventListener('click', async () => {
+    if (!state.audioEnabled) {
+      const a = ensureAudio();
+      if (!a) { soundLabel.textContent = 'Audio unavailable'; return; }
+      try { await a.ctx.resume(); } catch (_) {}
+      state.audioEnabled = true;
+      soundBtn.dataset.on = 'true';
+      soundLabel.textContent = 'Mute sound';
+      updateAudioGain();
+      chime(660);
+    } else {
+      state.audioEnabled = false;
+      soundBtn.dataset.on = 'false';
+      soundLabel.textContent = 'Enable sound';
+      updateAudioGain();
+    }
+  });
+
+  /* ══════════════════════════════════════════════════════════════
+     Transcript: search, active highlight, click-to-seek
+     ══════════════════════════════════════════════════════════════ */
+  let rowMap = new Map();
+  let lastActiveKey = '';
+
+  function buildTranscript() {
+    transcriptList.textContent = '';
+    rowMap = new Map();
+    const q = state.search.trim().toLowerCase();
+    let shown = 0;
+    for (const cue of state.cues) {
+      const src = (cue.x || '').trim();
+      const dst = (cue.t || '').trim();
+      const hay = (src + ' ' + dst).toLowerCase();
+      if (q && !hay.includes(q)) continue;
+      shown++;
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cue-row';
+      btn.dataset.id = cue._id;
+      const primary = dst || src;
+      btn.setAttribute('aria-label', 'Seek to ' + fmt(cue.s) + ': ' + primary.replace(/\s+/g, ' ').slice(0, 110));
+      const time = document.createElement('span');
+      time.className = 'cue-time';
+      time.textContent = fmt(cue.s);
+      const lines = document.createElement('span');
+      lines.className = 'cue-lines';
+      const hasPair = !!(src && dst && src !== dst);
+      if (hasPair) {
+        const s = document.createElement('span');
+        s.className = 'cue-src';
+        s.textContent = src;
+        lines.appendChild(s);
+      }
+      const d = document.createElement('span');
+      d.className = 'cue-dst';
+      d.textContent = primary;
+      lines.appendChild(d);
+      btn.append(time, lines);
+      btn.addEventListener('click', () => {
+        seekTo(cue.s + 0.02);
+      });
+      li.appendChild(btn);
+      transcriptList.appendChild(li);
+      rowMap.set(cue._id, btn);
+    }
+    if (!shown) {
+      const li = document.createElement('li');
+      li.className = 'cue-empty';
+      li.textContent = 'No cues match “' + state.search.trim() + '”. Try another word or clear the search.';
+      transcriptList.appendChild(li);
+    }
+    trCount.textContent = q ? shown + ' of ' + state.cues.length + ' cues' : state.cues.length + ' cues';
+    lastActiveKey = '__reset__';
+    updateActiveRows(true);
+  }
+
+  function updateActiveRows(force) {
+    const hits = findActiveCues(state.currentTime - state.timingOffset);
+    const ids = hits.map((c) => c._id);
+    const key = ids.join(',');
+    if (!force && key === lastActiveKey) return;
+    lastActiveKey = key;
+    for (const [id, el] of rowMap) {
+      const on = ids.includes(id);
+      el.classList.toggle('active', on);
+      if (on) el.setAttribute('aria-current', 'true');
+      else el.removeAttribute('aria-current');
+    }
+    if (key && state.playing && rowMap.size) {
+      const row = rowMap.get(ids[0]);
+      if (row) {
+        const lr = transcriptList.getBoundingClientRect();
+        const rr = row.getBoundingClientRect();
+        if (rr.top < lr.top + 4) transcriptList.scrollTop -= (lr.top + 4 - rr.top);
+        else if (rr.bottom > lr.bottom - 4) transcriptList.scrollTop += (rr.bottom - lr.bottom + 4);
+      }
+    }
+  }
+
+  searchInput.addEventListener('input', () => {
+    state.search = searchInput.value;
+    searchClear.hidden = !state.search;
+    buildTranscript();
+  });
+  searchClear.addEventListener('click', () => {
+    searchInput.value = '';
+    state.search = '';
+    searchClear.hidden = true;
+    buildTranscript();
+    searchInput.focus();
+  });
+
+  /* ══════════════════════════════════════════════════════════════
+     Telemetry, pipelines & route simulator tabs
+     ══════════════════════════════════════════════════════════════ */
+  function applyTelemetry(t) {
+    tRoute.textContent = t.route;
+    tLatency.textContent = t.latency;
+    tCache.textContent = t.cache;
+    tCost.textContent = t.cost;
+    tPrivacy.textContent = t.privacy;
+  }
+
+  function routePlan(idx) {
+    const sc = SCENES[state.sceneId];
+    const r = sc.retrieve;
+    if (idx === 0) {
+      return {
+        startTelemetry: { route: '1 · Retrieve (Wyzie)', latency: 'tracing…', cache: '—', cost: '$0.00', privacy: 'Title + year → Wikidata · IMDb ID → Wyzie' },
+        steps: [
+          { text: 'Policy router → retrieval first (unless “Use AI instead”)', meta: '0 ms', tone: 'info' },
+          { text: 'Wikidata lookup → cleaned title + year', meta: '0.3 s', tone: 'done' },
+          { text: 'IMDb match → ' + r.imdb, meta: '0.2 s', tone: 'done' },
+          { text: 'Wyzie fetch → ' + r.langNote, meta: '0.9 s', tone: 'done' },
+          { text: 'Coverage gate → ' + r.coverage + ' of runtime · 70–105% PASS', meta: 'PASS', tone: 'ok' },
+          { text: '14 cues loaded in ' + r.latency + ' · $0.00', meta: r.latency, tone: 'final' }
+        ],
+        finalTelemetry: { route: '1 · Retrieve (Wyzie)', latency: r.latency, cache: '—', cost: '$0.00', privacy: 'Title + year → Wikidata · IMDb ID → Wyzie' },
+        startBadge: 'library subs',
+        finalBadge: 'library subs'
+      };
+    }
+    if (idx === 1) {
+      return {
+        startTelemetry: { route: '2 · This Mac (Whisper + DeepSeek)', latency: 'tracing…', cache: '—', cost: 'est. ~$0.0003', privacy: 'Audio stays on-device · cue text → DeepSeek' },
+        steps: [
+          { text: 'Policy router → no usable track · AI mode: This Mac', meta: 'explicit', tone: 'info' },
+          { text: 'Chunk cut → 3 × 12 s windows (lazy pipeline)', meta: '0.2 s', tone: 'done' },
+          { text: 'Silence gate → 00:14.6–00:19.0 skipped before Whisper', meta: 'rain / score', tone: 'warn' },
+          { text: 'Whisper large-v3-turbo · Apple Silicon Metal → 15 raw cues', meta: 'local ASR', tone: 'done' },
+          { text: 'Speech-rate gate → “Thank you for watching” dropped (0.6 chars/s)', meta: '1 dropped', tone: 'warn' },
+          { text: 'Prefix-cached DeepSeek → 18 batches · 86% cache hit', meta: '~$0.0003', tone: 'done' },
+          { text: '2-parameter sync check → +0.00 s · MAD 0.06 s PASS', meta: 'PASS', tone: 'ok' },
+          { text: '14 cues ready in 11–17 min / film · ~$0.02–0.04', meta: 'This Mac', tone: 'final' }
+        ],
+        finalTelemetry: { route: '2 · This Mac (Whisper + DeepSeek)', latency: '11–17 min / film', cache: '86%', cost: '~$0.0003 (sample)', privacy: 'Audio stays on-device · cue text → DeepSeek' },
+        startBadge: 'AI subs',
+        finalBadge: 'AI subs'
+      };
+    }
+    return {
+      startTelemetry: { route: '3 · Cloud (OpenRouter)', latency: 'tracing…', cache: '—', cost: '~$0.30 / film', privacy: '32 kbps mono audio → OpenRouter' },
+      steps: [
+        { text: 'Policy router → no usable track · AI mode: Cloud (opt-in)', meta: 'explicit', tone: 'info' },
+        { text: 'Slicing audio → 32 kbps mono MP3 chunks', meta: '2 chunks', tone: 'done' },
+        { text: 'OpenRouter · Gemini Flash · chunk 1 → 200 OK', meta: '7 cues', tone: 'ok' },
+        { text: 'Chunk 2 → HTTP 402 Insufficient credits', meta: '402', tone: 'fail' },
+        { text: 'Failover gate → local whisper.cpp (Metal) takes over', meta: 'failover', tone: 'warn' },
+        { text: 'Session preserved → 14/14 cues · 0 lost · fallback complete', meta: 'local', tone: 'final' }
+      ],
+      finalTelemetry: { route: '3 · Cloud → local failover', latency: '4.9 s + local', cache: '86% local', cost: '~$0.30 → local', privacy: 'Chunk 1 audio → OpenRouter · rest on-device' },
+      startBadge: 'cloud subs',
+      finalBadge: 'AI subs'
+    };
+  }
+
+  let currentRoute = 0;
+  const routeTablist = document.querySelector('.seg-tabs[role="tablist"]');
+  const routeTabs = Array.from(routeTablist.querySelectorAll('[role="tab"]'));
+  const routePanels = new Map(
+    Array.from(document.querySelectorAll('#routes [role="tabpanel"]'))
+      .map((p) => [p.getAttribute('aria-labelledby'), p])
+  );
+
+  function selectRouteTabByIndex(idx, opts = {}) {
+    currentRoute = idx;
+    const tab = routeTabs[idx];
+    if (!tab) return;
+    for (const t of routeTabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      const p = routePanels.get(t.id);
+      if (!p) continue;
+      if (on) p.removeAttribute('hidden');
+      else p.setAttribute('hidden', 'until-found');
+    }
+    if (opts.focus) tab.focus();
+  }
+
+  function clearTraceTimers() {
+    for (const id of routeTimers) clearTimeout(id);
+    routeTimers = [];
+  }
+
+  function traceGlyph(tone) {
+    return tone === 'fail' ? '✕' : tone === 'warn' ? '!' : tone === 'info' ? '›' : '✓';
+  }
+
+  function appendTraceStep(step, instant) {
+    const tone = step.tone || 'done';
+    const li = document.createElement('li');
+    li.className = 'trace-step tone-' + tone + (tone === 'final' ? ' final' : '') + (instant ? '' : ' entering');
+    const ico = document.createElement('span');
+    ico.className = 'ts-ico'; ico.setAttribute('aria-hidden', 'true'); ico.textContent = traceGlyph(tone);
+    const txt = document.createElement('span');
+    txt.className = 'ts-text'; txt.textContent = step.text;
+    const meta = document.createElement('span');
+    meta.className = 'ts-meta'; meta.textContent = step.meta || '';
+    li.append(ico, txt, meta);
+    traceLog.appendChild(li);
+    traceLog.scrollTop = traceLog.scrollHeight;
+  }
+
+  function prefillTrace(idx) {
+    traceToken++;
+    clearTraceTimers();
+    const plan = routePlan(idx);
+    traceLog.textContent = '';
+    for (const step of plan.steps) appendTraceStep(step, true);
+    applyTelemetry(plan.finalTelemetry);
+    setProvenance(plan.finalBadge);
+  }
+
+  function runRouteTrace(idx) {
+    if (state.imported) loadScene(state.sceneId);
+    selectRouteTabByIndex(idx, { run: false });
+    const token = ++traceToken;
+    clearTraceTimers();
+    const plan = routePlan(idx);
+    traceLog.textContent = '';
+    applyTelemetry(plan.startTelemetry);
+    setProvenance(plan.startBadge || plan.finalBadge);
+    const total = plan.steps.length;
+    plan.steps.forEach((step, i) => {
+      routeTimers.push(setTimeout(() => {
+        if (token !== traceToken) return;
+        appendTraceStep(step, false);
+        const last = i === total - 1;
+        if (last) {
+          applyTelemetry(plan.finalTelemetry);
+          setProvenance(plan.finalBadge);
+        } else if (step.badge) {
+          setProvenance(step.badge);
+        }
+      }, 50 + i * 290));
+    });
+  }
+
+  for (const tab of routeTabs) {
+    tab.addEventListener('click', () => {
+      const idx = routeTabs.indexOf(tab);
+      runRouteTrace(idx);
+    });
+  }
+  routeTablist.addEventListener('keydown', (e) => {
+    const cur = routeTabs.indexOf(document.activeElement);
+    if (cur < 0) return;
+    let next = cur;
+    if (e.key === 'ArrowRight') next = (cur + 1) % routeTabs.length;
+    else if (e.key === 'ArrowLeft') next = (cur - 1 + routeTabs.length) % routeTabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = routeTabs.length - 1;
+    else return;
+    e.preventDefault();
+    selectRouteTabByIndex(next, { focus: true });
+    runRouteTrace(next);
+  });
+  for (const [tabId, panel] of routePanels) {
+    panel.addEventListener('beforematch', () => {
+      const tab = document.getElementById(tabId);
+      const idx = routeTabs.indexOf(tab);
+      if (idx >= 0) selectRouteTabByIndex(idx, { run: false });
+    });
+  }
+  replayRouteBtn.addEventListener('click', () => runRouteTrace(currentRoute));
+
+  /* ══════════════════════════════════════════════════════════════
+     Offset, sync chip, subtitle controls
+     ══════════════════════════════════════════════════════════════ */
+  let syncNote = null;
+  let undoBuffer = null;
+
+  function refreshSyncChip() {
+    let text, cls;
+    if (syncNote) { text = syncNote.text; cls = syncNote.cls; }
+    else if (Math.abs(state.timingOffset) > 0.001) {
+      text = 'OUT OF SYNC · ' + signed2(state.timingOffset) + ' s'; cls = 'out';
+    } else { text = 'In sync'; cls = 'ok'; }
+    syncChip.textContent = text;
+    syncChip.className = 'chip chip-sync ' + cls;
+  }
+
+  function renderOffsetUI() {
+    offsetReadout.textContent = signed1(state.timingOffset) + ' s';
+    offsetReadout.classList.toggle('nonzero', Math.abs(state.timingOffset) > 0.001);
+    refreshSyncChip();
+  }
+
+  function setOffset(value, opts = {}) {
+    state.timingOffset = Math.round(Math.max(-10, Math.min(10, value)) * 10) / 10;
+    if (opts.manual !== false) {
+      undoBuffer = null;
+      syncNote = null;
+      if (gateRefs && gateRefs.undoBtn) gateRefs.undoBtn.disabled = true;
+    }
+    renderOffsetUI();
+  }
+
+  function nudgeOffset(delta) {
+    setOffset(state.timingOffset + delta, { manual: true });
+    paintFrame();
+  }
+
+  document.querySelectorAll('.nudge').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.nudge;
+      if (v === 'reset') {
+        setOffset(0, { manual: true });
+        paintFrame();
+      } else {
+        const d = parseFloat(v);
+        if (Number.isFinite(d)) nudgeOffset(d);
+      }
+    });
+  });
+
+  const bilingualRadios = Array.from(document.querySelectorAll('input[name="bilingual"]'));
+  const themeRadios = Array.from(document.querySelectorAll('input[name="theme"]'));
+
+  function bilingualNote() {
+    if (state.bilingual === 'off') return 'Exports will include translation only (Bilingual: Off).';
+    if (state.bilingual === 'below') return 'Exports will include both languages — translation above original.';
+    return 'Exports honor the Bilingual toggle: both languages, original above translation.';
+  }
+  function setExportNote(text, cls) {
+    exportNote.textContent = text;
+    exportNote.className = 'export-note' + (cls ? ' ' + cls : '');
+  }
+  setExportNote(bilingualNote(), '');
+
+  for (const r of bilingualRadios) {
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      state.bilingual = r.value;
+      overlayKey = '';
+      setExportNote(bilingualNote(), '');
+      paintFrame();
+    });
+  }
+  for (const r of themeRadios) {
+    r.addEventListener('change', () => {
+      if (!r.checked) return;
+      state.theme = r.value;
+      applyOverlayStyle();
+    });
+  }
+  fontInput.addEventListener('input', () => {
+    const v = Number(fontInput.value);
+    if (!Number.isFinite(v)) return;
+    state.fontScale = v / 100;
+    fontOut.textContent = v + '%';
+    applyOverlayStyle();
+  });
+  vposInput.addEventListener('input', () => {
+    const v = Number(vposInput.value);
+    if (!Number.isFinite(v)) return;
+    state.vpos = v;
+    vposOut.textContent = v + '%';
+    applyOverlayStyle();
+  });
+
+  function setCaptions(on) {
+    state.captionsOn = !!on;
+    ccToggle.checked = state.captionsOn;
+    paintOverlay(state.currentTime - state.timingOffset);
+  }
+  ccToggle.addEventListener('change', () => setCaptions(ccToggle.checked));
+
+  resetSubsBtn.addEventListener('click', () => {
+    state.bilingual = 'above';
+    state.theme = 'frosted';
+    state.fontScale = 1;
+    state.vpos = 8;
+    state.captionsOn = true;
+    document.getElementById('bi-above').checked = true;
+    document.getElementById('th-frosted').checked = true;
+    fontInput.value = '100'; fontOut.textContent = '100%';
+    vposInput.value = '8'; vposOut.textContent = '8%';
+    ccToggle.checked = true;
+    overlayKey = '';
+    setOffset(0, { manual: true });
+    setExportNote(bilingualNote(), '');
+    applyOverlayStyle();
+    paintFrame();
+  });
+
+  /* ══════════════════════════════════════════════════════════════
+     Engineering Gates Failure Lab
+     ══════════════════════════════════════════════════════════════ */
+  let gateToken = 0, gateTimers = [], gateSyncBusy = false, gateRefs = null;
+
+  function clearGateTimers() {
+    for (const id of gateTimers) clearTimeout(id);
+    gateTimers = [];
+  }
+  function cancelGateRuns() {
+    gateToken++;
+    clearGateTimers();
+    gateSyncBusy = false;
+    gateRefs = null;
+  }
+  function clearGatePanel() {
+    cancelGateRuns();
+    gateOutput.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'gate-empty';
+    p.textContent = 'Pick a failure above to watch the gate catch it.';
+    gateOutput.appendChild(p);
+    for (const b of gateBtns) b.setAttribute('aria-pressed', 'false');
+  }
+  function gateLater(fn, ms) {
+    const token = gateToken;
+    gateTimers.push(setTimeout(() => { if (token === gateToken) fn(); }, ms));
+  }
+
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'class') el.className = v;
+        else if (k === 'text') el.textContent = v;
+        else if (k === 'html') el.innerHTML = v;
+        else if (v === true) el.setAttribute(k, '');
+        else if (v !== false && v != null) el.setAttribute(k, v);
+      }
+    }
+    for (const c of children.flat()) {
+      if (c == null || c === false) continue;
+      el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    }
+    return el;
+  }
+
+  function renderGateShell(title, badgeText, badgeClass, vizHtml) {
+    gateOutput.textContent = '';
+    const badge = h('span', { class: 'gate-badge ' + badgeClass, id: 'gate-badge' }, badgeText);
+    const head = h('div', { class: 'gate-head' }, h('strong', null, title), badge);
+    const viz = h('div', { class: 'gate-viz' });
+    viz.innerHTML = vizHtml || '';
+    const steps = h('ol', { class: 'gate-steps', role: 'log', 'aria-live': 'polite' });
+    const verdict = h('p', { class: 'gate-verdict', hidden: true });
+    const actions = h('div', { class: 'gate-actions' });
+    gateOutput.append(head, viz, steps, verdict, actions);
+    return { badge, viz, steps, verdict, actions, checkBtn: null, undoBtn: null, refs: null };
+  }
+  function setGateBadge(refs, text, cls) {
+    refs.badge.textContent = text;
+    refs.badge.className = 'gate-badge ' + cls;
+  }
+  function addGateStep(refs, text, tone) {
+    tone = tone || 'done';
+    const ico = h('span', { class: 'gs-ico', 'aria-hidden': 'true' }, traceGlyph(tone));
+    const txt = h('span', { class: 'gs-text' }, text);
+    const li = h('li', { class: 'gs tone-' + tone + ' entering' }, ico, txt);
+    refs.steps.appendChild(li);
+    return li;
+  }
+  function showGateVerdict(refs, text, cls) {
+    refs.verdict.hidden = false;
+    refs.verdict.textContent = text;
+    refs.verdict.className = 'gate-verdict ' + cls;
+  }
+
+  function runGate(id) {
+    if (state.imported) loadScene(state.sceneId);
+    traceToken++;
+    clearTraceTimers();
+    cancelGateRuns();
+    const token = gateToken;
+    gateBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gate === id)));
+    if (id !== 'drift') {
+      if (undoBuffer != null || Math.abs(state.timingOffset) > 0.001) {
+        undoBuffer = null;
+        state.timingOffset = 0;
+      }
+      syncNote = null;
+      renderOffsetUI();
+      paintFrame();
+    }
+    if (id === 'wrongcut') gateWrongCut(token);
+    else if (id === 'rain') gateRain(token);
+    else if (id === 'drift') gateDrift(token);
+    else if (id === 'failover') gateFailover(token);
+  }
+
+  function gateWrongCut() {
+    const refs = renderGateShell('Gate 01 · Coverage', 'CHECKING', 'running', `
+      <div class="viz-row"><span class="viz-k">Coverage</span>
+        <div class="meter" aria-hidden="true"><span class="meter-zone" style="left:50%;width:25%"></span><span class="meter-mark" style="left:85%"></span></div>
+      </div>
+      <div class="metric-row" aria-hidden="true"><span class="metric">Track 138 min</span><span class="metric">Film 116 min</span><span class="metric bad">119.0% = 138 ÷ 116</span><span class="metric good">Safe 70–105%</span></div>
+    `);
+    addGateStep(refs, 'Library candidate: track ends 138:00 for a 116:00 film', 'info');
+    addGateStep(refs, 'Coverage gate: 138 min ÷ 116 min = 119.0% of runtime', 'done');
+    gateLater(() => {
+      setGateBadge(refs, '119% > 105% · REJECTED', 'rejected');
+      addGateStep(refs, 'Ceiling is 105% → rejected: subtitles run 22 min past the credits', 'fail');
+    }, 460);
+    gateLater(() => addGateStep(refs, 'Fallback → candidate dropped; next library result or selected AI mode tried', 'warn'), 920);
+    gateLater(() => {
+      addGateStep(refs, '0 wrong-cut cues shown to the viewer', 'ok');
+      showGateVerdict(refs, 'REJECTED — wrong-cut track discarded by the coverage gate (119% > 105%). Viewers never see a single mismatched cue.', 'verdict-bad');
+    }, 1380);
+  }
+
+  function gateRain() {
+    const refs = renderGateShell('Gate 02 · Silence & Speech-Rate', 'CHECKING', 'running', `
+      <div class="viz-row"><span class="viz-k">Speech rate</span>
+        <div class="meter" aria-hidden="true"><span class="meter-fill" style="width:15%"></span><span class="meter-mark" style="left:15%"></span></div>
+      </div>
+      <div class="viz-row"><span class="viz-k">Silence</span>
+        <div class="meter" aria-hidden="true"><span class="meter-fill" style="width:78%;background:rgba(160,180,200,.26);border-color:rgba(160,180,200,.65)"></span><span class="meter-zone" style="left:96%;width:4%"></span></div>
+      </div>
+      <div class="metric-row" aria-hidden="true"><span class="metric bad">0.6 chars/s</span><span class="metric">Threshold 4.0 chars/s</span><span class="metric">78% silent</span><span class="metric good">≥96% skip</span></div>
+    `);
+    addGateStep(refs, 'Whisper candidate: 00:14.5 → 00:18.5 “Thank you for watching”', 'info');
+    gateLater(() => addGateStep(refs, 'Audio probe: 78% silent · rain and score only', 'warn'), 430);
+    gateLater(() => {
+      setGateBadge(refs, 'DROPPED', 'rejected');
+      addGateStep(refs, 'Speech-rate gate: 0.6 chars/s (threshold 4.0 chars/s) → phantom cue', 'fail');
+    }, 860);
+    gateLater(() => addGateStep(refs, 'Chunk inside silence ≥96% would have skipped Whisper entirely', 'warn'), 1250);
+    gateLater(() => {
+      addGateStep(refs, 'Verdict: DROPPED before the overlay — quiet interval stays quiet', 'ok');
+      const q = SCENES[state.sceneId].quiet;
+      seekTo(q[0] + 1.5);
+      showGateVerdict(refs, 'DROPPED — phantom cue (0.6 chars/s over 78% silent audio) never reaches the overlay.', 'verdict-good');
+    }, 1640);
+  }
+
+  function gateDrift() {
+    undoBuffer = null;
+    syncNote = null;
+    setOffset(2.4, { manual: false });
+    pause();
+    seekTo(7.4);
+    const refs = renderGateShell('Gate 03 · Sync & Drift', 'OUT OF SYNC', 'rejected', `
+      <div class="sync-meter" aria-hidden="true"><span class="sync-zone"></span><span class="sync-mark" id="sync-mark" style="left:90%"></span></div>
+      <div class="sync-scale" aria-hidden="true"><span>−3.0 s</span><span>0</span><span>+3.0 s</span></div>
+      <div class="metric-row"><span class="metric bad" id="sync-offset-chip">Offset +2.40 s</span><span class="metric" id="sync-mad-chip">MAD —</span><span class="metric" id="sync-lines-chip">Lines —</span></div>
+    `);
+    refs.refs = {
+      mark: refs.viz.querySelector('#sync-mark'),
+      offsetChip: refs.viz.querySelector('#sync-offset-chip'),
+      madChip: refs.viz.querySelector('#sync-mad-chip'),
+      linesChip: refs.viz.querySelector('#sync-lines-chip')
+    };
+    gateRefs = refs;
+    addGateStep(refs, 'Injected +2.40 s cut drift into the live player — captions now lag dialogue', 'warn');
+    addGateStep(refs, 'Overlay positioned at 00:07 — showing a line from 00:05 (visibly out of sync)', 'info');
+    addGateStep(refs, 'Run Check sync to measure the drift with strict 1-to-1 content matching', 'info');
+    const checkBtn = h('button', { type: 'button', class: 'btn small accent', id: 'check-sync-btn' }, 'Check sync');
+    const undoBtn = h('button', { type: 'button', class: 'btn small ghost', id: 'undo-sync-btn', disabled: true }, 'Undo sync');
+    refs.actions.append(checkBtn, undoBtn);
+    refs.checkBtn = checkBtn;
+    refs.undoBtn = undoBtn;
+    checkBtn.addEventListener('click', () => {
+      if (!gateSyncBusy) runCheckSync(refs);
+    });
+    undoBtn.addEventListener('click', () => runUndoSync(refs));
+    showGateVerdict(refs, 'Player desynced by +2.40 s. Click “Check sync” to let the 1-to-1 matcher measure and correct it.', 'verdict-bad');
+  }
+
+  function runCheckSync(refs) {
+    gateSyncBusy = true;
+    const token = ++gateToken;
+    clearGateTimers();
+    if (refs.checkBtn) refs.checkBtn.disabled = true;
+    if (refs.undoBtn) refs.undoBtn.disabled = true;
+    addGateStep(refs, 'Sampling 3 × 30 s audio windows (simulated on the 36 s clip)…', 'info');
+    gateLater(() => addGateStep(refs, 'Transcribing samples with local Whisper…', 'info'), 420);
+    gateLater(() => addGateStep(refs, 'Strict 1-to-1 content matching · ±30 s search window…', 'info'), 830);
+    gateLater(() => {
+      addGateStep(refs, 'Measured offset: +2.40 s · 11 lines matched · MAD 0.14 s', 'ok');
+      refs.refs.madChip.textContent = 'MAD 0.14 s'; refs.refs.madChip.className = 'metric good';
+      refs.refs.linesChip.textContent = '11 lines matched'; refs.refs.linesChip.className = 'metric';
+    }, 1250);
+    gateLater(() => addGateStep(refs, 'Speed drift check: α = 1.0000 · no PAL/NTSC pull-down', 'ok'), 1640);
+    gateLater(() => {
+      if (token !== gateToken) return;
+      undoBuffer = 2.4;
+      state.timingOffset = 0;
+      syncNote = { text: 'IN SYNC · corrected −2.40 s', cls: 'ok' };
+      renderOffsetUI();
+      paintFrame();
+      refs.refs.mark.style.left = '50%';
+      refs.refs.mark.classList.add('good');
+      refs.refs.offsetChip.textContent = 'Offset +0.00 s ✓';
+      refs.refs.offsetChip.className = 'metric good';
+      addGateStep(refs, 'Applying correction −2.40 s → captions snapped back into sync', 'ok');
+      setGateBadge(refs, 'IN SYNC', 'passed');
+      showGateVerdict(refs, 'PASS — +2.40 s measured across 11 lines (MAD 0.14 s) and corrected in one step. Undo is now available.', 'verdict-good');
+      gateSyncBusy = false;
+      if (refs.checkBtn) refs.checkBtn.disabled = true;
+      if (refs.undoBtn) refs.undoBtn.disabled = false;
+    }, 2050);
+  }
+
+  function runUndoSync(refs) {
+    if (undoBuffer == null) return;
+    state.timingOffset = undoBuffer;
+    undoBuffer = null;
+    syncNote = null;
+    renderOffsetUI();
+    paintFrame();
+    if (refs.refs) {
+      refs.refs.mark.style.left = '90%';
+      refs.refs.mark.classList.remove('good');
+      refs.refs.offsetChip.textContent = 'Offset +2.40 s';
+      refs.refs.offsetChip.className = 'metric bad';
+    }
+    setGateBadge(refs, 'OUT OF SYNC', 'rejected');
+    addGateStep(refs, 'Undo sync → restored pre-sync timing (+2.40 s)', 'warn');
+    showGateVerdict(refs, 'UNDONE — pre-sync timing restored (+2.40 s). Click “Check sync” to correct it again.', 'verdict-bad');
+    if (refs.undoBtn) refs.undoBtn.disabled = true;
+    if (refs.checkBtn) refs.checkBtn.disabled = false;
+  }
+
+  function gateFailover() {
+    selectRouteTabByIndex(2, { run: false });
+    setProvenance('cloud subs');
+    applyTelemetry(routePlan(2).startTelemetry);
+    const refs = renderGateShell('Gate 04 · Cloud Failover', 'CHECKING', 'running', `
+      <div class="chunk-row" aria-hidden="true"><span class="chunk" id="chunk-1">Chunk 1/2 · queued</span><span class="chunk" id="chunk-2">Chunk 2/2 · queued</span><span class="chunk" id="chunk-local">Local Whisper · standby</span></div>
+      <div class="metric-row" aria-hidden="true"><span class="metric">Route 3 · Cloud (opt-in)</span><span class="metric">32 kbps mono MP3</span><span class="metric good">Target: 14/14 cues</span></div>
+    `);
+    const c1 = refs.viz.querySelector('#chunk-1');
+    const c2 = refs.viz.querySelector('#chunk-2');
+    const cl = refs.viz.querySelector('#chunk-local');
+    addGateStep(refs, 'Cloud mode active → 32 kbps mono MP3 → OpenRouter Gemini Flash', 'info');
+    gateLater(() => {
+      c1.textContent = 'Chunk 1/2 · 200 OK'; c1.className = 'chunk ok';
+      addGateStep(refs, 'Chunk 1/2 → 200 OK · 7 cues returned', 'ok');
+    }, 450);
+    gateLater(() => {
+      c2.textContent = 'Chunk 2/2 · 402'; c2.className = 'chunk err';
+      setGateBadge(refs, '402 · FAILOVER', 'rejected');
+      addGateStep(refs, 'Chunk 2/2 → HTTP 402 Insufficient credits', 'fail');
+    }, 900);
+    gateLater(() => {
+      cl.textContent = 'Local Whisper · taking over'; cl.className = 'chunk ok';
+      setProvenance('AI subs');
+      addGateStep(refs, 'Failover gate → local whisper.cpp (Metal) takes over · session preserved', 'warn');
+    }, 1350);
+    gateLater(() => {
+      cl.textContent = 'Local Whisper · 14/14 cues';
+      addGateStep(refs, 'Complete track: 14/14 cues · 0 lost · provenance → AI subs', 'ok');
+      setGateBadge(refs, 'SESSION SAVED', 'passed');
+      prefillTrace(2);
+      selectRouteTabByIndex(2, { run: false });
+      showGateVerdict(refs, 'SESSION SAVED — Cloud 402 failed over automatically to local Whisper. No restart, no lost cues.', 'verdict-good');
+    }, 1800);
+  }
+
+  for (const btn of gateBtns) {
+    btn.addEventListener('click', () => runGate(btn.dataset.gate));
+  }
+
+  /* ══════════════════════════════════════════════════════════════
+     Bring your own .srt / .vtt + exporters
+     ══════════════════════════════════════════════════════════════ */
+  function cleanCueText(lines) {
+    return lines
+      .map((l) => l
+        .replace(/\{\\[^}]*\}/g, '')
+        .replace(/<\/?[^>]+>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  function parseTime(str) {
+    const s = String(str).trim().replace(',', '.');
+    const m = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?$/);
+    if (!m) return NaN;
+    const h = m[1] ? parseInt(m[1], 10) : 0;
+    const mi = parseInt(m[2], 10);
+    const se = parseInt(m[3], 10);
+    const ms = m[4] ? parseInt((m[4] + '000').slice(0, 3), 10) : 0;
+    return h * 3600 + mi * 60 + se + ms / 1000;
+  }
+
+  function parseSubtitleText(raw) {
+    const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const isVtt = /^\s*WEBVTT/.test(text);
+    const blocks = text.split(/\n{2,}/);
+    const cues = [];
+    for (let block of blocks) {
+      block = block.trim();
+      if (!block) continue;
+      if (/^WEBVTT/.test(block)) {
+        if (!block.includes('-->')) continue;
+        block = block.split('\n').slice(1).join('\n').trim();
+        if (!block) continue;
+      }
+      if (/^(NOTE|STYLE|REGION)\b/.test(block)) continue;
+      const lines = block.split('\n');
+      const timingIdx = lines.findIndex((l) => l.includes('-->'));
+      if (timingIdx < 0) continue;
+      const m = lines[timingIdx].match(/^\s*(\S+)\s*-->\s*(\S+)/);
+      if (!m) continue;
+      const s = parseTime(m[1]);
+      const e = parseTime(m[2]);
+      if (!Number.isFinite(s) || !Number.isFinite(e)) continue;
+      const body = cleanCueText(lines.slice(timingIdx + 1));
+      if (!body) continue;
+      const start = Math.max(0, s);
+      const end = e > start ? e : start + 1.5;
+      cues.push({ s: start, e: end, x: body, t: '' });
+    }
+    cues.sort((a, b) => a.s - b.s || a.e - b.e);
+    return { cues, isVtt };
+  }
+
+  function decodeBuffer(buf) {
+    const encodings = ['utf-8', 'gb18030', 'big5', 'shift_jis', 'euc-kr', 'windows-1252'];
+    let best = '', bestBad = Infinity;
+    for (const enc of encodings) {
+      let txt;
+      try { txt = new TextDecoder(enc).decode(buf); } catch (_) { continue; }
+      const bad = (txt.match(/\uFFFD/g) || []).length;
+      if (bad < bestBad) { best = txt; bestBad = bad; }
+      if (bad === 0) break;
+    }
+    return best;
+  }
+
+  function setFileStatus(text, cls) {
+    fileStatus.textContent = text;
+    fileStatus.className = 'file-status' + (cls ? ' ' + cls : '');
+  }
+
+  async function loadSubtitleFile(file) {
+    if (!file) return;
+    const name = file.name || 'subtitle';
+    if (!/\.(srt|vtt)$/i.test(name)) {
+      setFileStatus('Unsupported file “' + name + '” — drop a .srt or .vtt file.', 'err');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      setFileStatus('“' + name + '” is larger than 12 MB — split it or trim it first.', 'err');
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      const text = decodeBuffer(buf);
+      if (!text || text.indexOf('\u0000') !== -1) {
+        setFileStatus('Could not read “' + name + '” — that does not look like a text subtitle file.', 'err');
+        return;
+      }
+      const parsed = parseSubtitleText(text);
+      if (!parsed.cues.length) {
+        setFileStatus('No cues found in “' + name + '” — check that it is a valid .srt or .vtt file.', 'err');
+        return;
+      }
+      traceToken++;
+      clearTraceTimers();
+      const cues = parsed.cues.map((c, i) => ({ s: c.s, e: c.e, x: c.x, t: c.t, _id: 'file-' + i }));
+      state.imported = { name, cues, format: parsed.isVtt ? 'vtt' : 'srt', count: cues.length };
+      state.cues = cues;
+      const maxEnd = cues.reduce((m, c) => Math.max(m, c.e), 0);
+      state.duration = Math.max(8, Math.ceil(maxEnd + 1));
+      state.timingOffset = 0;
+      undoBuffer = null;
+      syncNote = null;
+      clearGatePanel();
+      state.search = '';
+      searchInput.value = '';
+      searchClear.hidden = true;
+      chapterRail.hidden = true;
+      chapterBtns.hidden = true;
+      seekEl.min = '0';
+      seekEl.max = String(state.duration);
+      timeTotal.textContent = fmt(state.duration);
+      overlayKey = '';
+      setProvenance('local file');
+      applyTelemetry({
+        route: 'Local import (in-browser)',
+        latency: '< 1 ms',
+        cache: '—',
+        cost: '$0.00',
+        privacy: 'Parsed in this tab — nothing uploaded · 0 network'
+      });
+      sceneChip.textContent = 'Local file · ' + name.slice(0, 26) + (name.length > 26 ? '…' : '');
+      sceneNote.textContent = 'Local file · ' + cues.length + ' cues · client-side parse';
+      renderOffsetUI();
+      buildTranscript();
+      state.currentTime = Math.min(state.duration, cues[0].s + 0.02);
+      if (state.playing) { playAnchor = performance.now(); playFrom = state.currentTime; }
+      paintFrame();
+      setFileStatus('Loaded “' + name + '” · ' + cues.length + ' cues · parsed locally (' + (parsed.isVtt ? 'WebVTT' : 'SubRip') + ') — nothing uploaded.', 'ok');
+    } catch (_) {
+      setFileStatus('Could not read “' + name + '” — try a UTF-8 .srt or .vtt file.', 'err');
+    }
+  }
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files && fileInput.files[0];
+    if (f) loadSubtitleFile(f);
+    fileInput.value = '';
+  });
+
+  function hasFiles(e) {
+    return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1);
+  }
+  function wireDropTarget(el, onEnterClass, onLeaveClass) {
+    let depth = 0;
+    el.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      if (onEnterClass) onEnterClass();
+    });
+    el.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    el.addEventListener('dragleave', (e) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0 && onLeaveClass) onLeaveClass();
+    });
+    el.addEventListener('drop', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      if (onLeaveClass) onLeaveClass();
+      const f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) loadSubtitleFile(f);
+    });
+  }
+  wireDropTarget(dropzone, () => dropzone.classList.add('dragging'), () => dropzone.classList.remove('dragging'));
+  wireDropTarget(stageWrap, () => stageWrap.classList.add('dragging'), () => stageWrap.classList.remove('dragging'));
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => { if (hasFiles(e)) e.preventDefault(); });
+
+  function exportLines() {
+    const out = [];
+    for (const cue of state.cues) {
+      const source = (cue.x || '').trim();
+      const target = (cue.t || '').trim();
+      const primary = target || source;
+      let text;
+      if (state.bilingual === 'off') text = primary;
+      else if (target && source && target !== source) {
+        text = state.bilingual === 'below' ? target + '\n' + source : source + '\n' + target;
+      } else text = primary;
+      if (text) out.push({ s: cue.s, e: cue.e, text });
+    }
+    return out;
+  }
+  function pad(n, w) { return String(n).padStart(w || 2, '0'); }
+  function stamp(sec, sep) {
+    const ms = Math.max(0, Math.round(sec * 1000));
+    const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000), mm = ms % 1000;
+    return pad(h) + ':' + pad(m) + ':' + pad(s) + sep + pad(mm, 3);
+  }
+  function buildVTT() {
+    const blocks = exportLines().map((c, i) => (i + 1) + '\n' + stamp(c.s, '.') + ' --> ' + stamp(Math.max(c.e, c.s + 0.2), '.') + '\n' + c.text);
+    return 'WEBVTT\n\n' + blocks.join('\n\n') + '\n';
+  }
+  function buildSRT() {
+    const blocks = exportLines().map((c, i) => (i + 1) + '\n' + stamp(c.s, ',') + ' --> ' + stamp(Math.max(c.e, c.s + 0.2), ',') + '\n' + c.text);
+    return blocks.join('\n\n') + '\n';
+  }
+  function downloadText(name, text, mime) {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+  function exportCurrent(format) {
+    const entries = exportLines();
+    if (!entries.length) {
+      setExportNote('Nothing to export yet.', 'err');
+      return;
+    }
+    const isVtt = format === 'vtt';
+    let base;
+    if (state.imported) {
+      base = state.imported.name.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'imported';
+    } else base = SCENES[state.sceneId].slug;
+    const filename = 'allsubs-' + base + '.' + format;
+    downloadText(filename, isVtt ? buildVTT() : buildSRT(), isVtt ? 'text/vtt;charset=utf-8' : 'application/x-subrip;charset=utf-8');
+    setExportNote('Exported ' + filename + ' · ' + entries.length + ' cues · ' + (state.bilingual === 'off' ? 'translation only' : 'bilingual'), 'ok');
+  }
+  exportVttBtn.addEventListener('click', () => exportCurrent('vtt'));
+  exportSrtBtn.addEventListener('click', () => exportCurrent('srt'));
+
+  /* ══════════════════════════════════════════════════════════════
+     Scene loading, chapters, keyboard shortcuts, init
+     ══════════════════════════════════════════════════════════════ */
+  function buildChapters(sc) {
+    chapterRail.textContent = '';
+    chapterBtns.textContent = '';
+    for (const ch of sc.chapters) {
+      const pct = (ch.start / 36) * 100;
+      const tick = document.createElement('i');
+      tick.className = 'chapter-tick';
+      tick.style.left = pct + '%';
+      chapterRail.appendChild(tick);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chapter-btn';
+      const t = document.createElement('span');
+      t.className = 'ch-t'; t.textContent = fmt(ch.start);
+      const lab = document.createElement('span');
+      lab.textContent = ch.label;
+      btn.append(t, lab);
+      btn.addEventListener('click', () => seekTo(ch.start + 0.05));
+      chapterBtns.appendChild(btn);
+    }
+  }
+
+  function loadScene(sceneId, opts = {}) {
+    const sc = SCENES[sceneId];
+    if (!sc) return;
+    traceToken++;
+    clearTraceTimers();
+    clearGatePanel();
+    state.sceneId = sceneId;
+    state.imported = null;
+    state.cues = sc.cues.map((c, i) => ({ s: c.s, e: c.e, x: c.x, t: c.t, _id: sceneId + '-' + i }));
+    state.duration = 36;
+    state.timingOffset = 0;
+    undoBuffer = null;
+    syncNote = null;
+    state.search = '';
+    searchInput.value = '';
+    searchClear.hidden = true;
+    chapterRail.hidden = false;
+    chapterBtns.hidden = false;
+    seekEl.min = '0';
+    seekEl.max = '36';
+    timeTotal.textContent = fmt(36);
+    for (const b of sceneBtns) b.setAttribute('aria-pressed', String(b.dataset.scene === sceneId));
+    sceneChip.textContent = sc.chip;
+    sceneNote.textContent = sc.note;
+    canvas.setAttribute('aria-label', sc.aria);
+    buildChapters(sc);
+    overlayKey = '';
+    applyOverlayStyle();
+    updateBaseFont();
+    renderOffsetUI();
+    buildTranscript();
+    selectRouteTabByIndex(0, { run: false });
+    prefillTrace(0);
+    setFileStatus('No file loaded — showing the curated sample scene.', '');
+    setExportNote(bilingualNote(), '');
+    if (!opts.keepTime) state.currentTime = 0;
+    if (state.playing) { playAnchor = performance.now(); playFrom = state.currentTime; }
+    paintFrame();
+    if (!opts.initial && state.audioEnabled) chime(440);
+  }
+
+  for (const btn of sceneBtns) {
+    btn.addEventListener('click', () => loadScene(btn.dataset.scene));
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    const tag = t && t.tagName ? t.tagName : '';
+    const type = t && t.type ? String(t.type).toLowerCase() : '';
+    const textEntry = tag === 'TEXTAREA' || tag === 'SELECT' || t && t.isContentEditable ||
+      (tag === 'INPUT' && ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].indexOf(type) !== -1);
+    if (textEntry) return;
+    if (e.key === 'c' || e.key === 'C') {
+      e.preventDefault();
+      setCaptions(!state.captionsOn);
+    } else if (e.code === 'Space' || e.key === ' ') {
+      const interactive = tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'INPUT' || tag === 'A' ||
+        (t && t.getAttribute && (t.getAttribute('role') === 'button' || t.getAttribute('role') === 'tab'));
+      if (interactive) return;
+      e.preventDefault();
+      togglePlay();
+    }
+  });
+
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => {
+      updateBaseFont();
+      paintOverlay(state.currentTime - state.timingOffset);
+    });
+    ro.observe(stageBox);
+  } else {
+    window.addEventListener('resize', updateBaseFont, { passive: true });
+  }
+
+  if (typeof mqReduce.addEventListener === 'function') {
+    mqReduce.addEventListener('change', (e) => {
+      state.reducedMotion = e.matches;
+      paintFrame();
+    });
+  }
+
+  /* ── Boot ────────────────────────────────────────────────────── */
+  seekEl.value = '0';
+  loadScene('ink', { initial: true });
+  if (state.reducedMotion) {
+    // Never auto-play under reduced-motion; land on a captioned frame.
+    state.currentTime = 4.6;
+    paintFrame();
+  } else {
+    play();
+  }
+})();
+</script>
+</body>
+</html>
