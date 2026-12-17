@@ -326,20 +326,13 @@ def create_and_import_job(api, token, vtt_text, title="All Subs Demo — The Lon
         "mode": "fast",
         "skip_library": True,
         "asr": "cloud",
+        "import_only": True,
         "title": title,
     })
     job_id = created.get("id")
     require(isinstance(job_id, str) and bool(job_id),
             "POST /api/jobs did not return a job id: %r" % (created,))
     quoted_id = urllib.parse.quote(job_id)
-    # Let the offline probe settle first when it is quick, so it cannot later
-    # overwrite the imported done state.
-    deadline = time.time() + 2.0
-    while time.time() < deadline:
-        snap = api_json("GET", api + "/api/jobs/" + quoted_id, token)
-        if snap.get("status") in ("error", "done", "cancelled"):
-            break
-        time.sleep(0.1)
     api_json("POST", api + "/api/jobs/%s/import" % quoted_id, token, {
         "text": vtt_text,
         "format": "vtt",
