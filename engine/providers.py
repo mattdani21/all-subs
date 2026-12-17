@@ -197,7 +197,7 @@ def accept(cues, duration):
 
 
 def find(title, duration, target="en", imdb_id=None):
-    """Return (cues, provider, language, note) or None.
+    r"""Return (cues, provider, language, note) or None.
 
     When `imdb_id` matches ^tt\d{5,10}$ the Wikidata lookup is skipped entirely
     and Wyzie is queried with the explicit id.

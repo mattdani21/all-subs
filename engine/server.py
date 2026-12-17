@@ -788,10 +788,13 @@ def _run_asr_pipeline(job, workdir):
             time.sleep(0.2)
         worker.join(timeout=30)
 
+    if worker_err[0]:
+        # A worker error (e.g. AuthError) sets cancel_event to stop the producer;
+        # it must still surface here so run_job marks the job as failed instead
+        # of silently returning as if cancelled.
+        raise worker_err[0]
     if job.cancel_event.is_set():
         return
-    if worker_err[0]:
-        raise worker_err[0]
 
     if not job.cues:
         raise RuntimeError("no speech detected in the audio")
@@ -1017,12 +1020,26 @@ def _cache(job):
 
 def get_or_create(url, target, mode, limit, translator="cloud", duration_hint=None,
                   asr="local", skip_library=False, media_url=None, title_hint=None,
-                  cookies=False, force=False, imdb_id=None):
-    """One cache entry per output-affecting option set (schema v2)."""
+                  cookies=False, force=False, imdb_id=None, import_only=False):
+    """One cache entry per output-affecting option set (schema v2).
+
+    import_only=True registers a queued job that never probes or runs the
+    pipeline; the caller populates it via POST /api/jobs/{id}/import.
+    """
     key_parts = [target, mode, "lim%s" % int(limit) if limit else "full",
-                 translator, asr, "ai" if force else "auto", imdb_id or "", "v2"]
+                 translator, asr, "ai" if force else "auto", imdb_id or "",
+                 "imp" if import_only else "norm", "v2"]
     key = captions.url_key(url, "|".join(key_parts))
     with JOBS_LOCK:
+        if import_only:
+            job = JOBS.get(key)
+            if job and job.status == "queued" and not job.cues:
+                return job, False
+            job = Job(key, url, target, mode, limit, translator, duration_hint, asr,
+                      skip_library, media_url, title_hint, cookies, imdb_id)
+            job.stage = "Awaiting subtitle import"
+            JOBS[key] = job
+            return job, True
         job = JOBS.get(key)
         if job and job.status not in ("error", "cancelled"):
             return job, False
@@ -1553,7 +1570,16 @@ class Handler(BaseHTTPRequestHandler):
                 if value:
                     cfg[field] = value
                     changed.append(field)
-            for field in (body.get("clear") or []):
+            clear = body.get("clear")
+            if clear is True:
+                clear_fields = ["deepseek_api_key", "wyzie_api_key", "openrouter_api_key"]
+            elif isinstance(clear, list):
+                clear_fields = clear
+            elif clear is None or clear is False:
+                clear_fields = []
+            else:
+                return self._send(400, {"error": "clear must be a boolean or list of field names"})
+            for field in clear_fields:
                 if not isinstance(field, str):
                     continue
                 env_name = {"deepseek_api_key": "DEEPSEEK_API_KEY",
@@ -1614,12 +1640,14 @@ class Handler(BaseHTTPRequestHandler):
             imdb_id = (body.get("imdb_id") or "").strip() or None
             if imdb_id and not re.match(r"^tt\d{5,10}$", imdb_id):
                 imdb_id = None
+            import_only = bool(body.get("import_only"))
             job, created = get_or_create(url, target, mode, limit, translator,
                                          float(duration_hint) if duration_hint else None,
                                          asr, skip_library, media_url, title_hint,
-                                         cookies, force, imdb_id)
-            log("%s job %s for %s (%s)" % ("created" if created else "reused",
-                                           job.id, url[:80], target))
+                                         cookies, force, imdb_id, import_only)
+            log("%s %sjob %s for %s (%s)" % ("created" if created else "reused",
+                                             "import-only " if import_only else "",
+                                             job.id, url[:80], target))
             return self._send(200, dict(job.snapshot(), created=created))
 
         m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/refine$", path)
@@ -1708,9 +1736,12 @@ class Handler(BaseHTTPRequestHandler):
             if not saved or len(saved) != len(job.cues):
                 return self._send(409, {"error": "nothing to undo"})
             with job.lock:
-                for c, (s, e) in zip(job.cues, saved):
-                    c["start"] = s
-                    c["end"] = e
+                for c, saved_item in zip(job.cues, saved):
+                    if isinstance(saved_item, dict):
+                        c["start"] = saved_item["start"]
+                        c["end"] = saved_item["end"]
+                    else:
+                        c["start"], c["end"] = saved_item
                 job._pre_align_cues = None
                 job.version += 1
             job.set(align=dict(job.align or {}, undone=True))
