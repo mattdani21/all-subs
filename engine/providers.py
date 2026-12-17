@@ -26,6 +26,8 @@ _IMDB_CACHE = {}
 _IMDB_LOCK = threading.Lock()
 _IMDB_TTL = 3600
 
+_IMDB_RE = re.compile(r"^tt\d{5,10}$")
+
 
 def clean_title(raw):
     """'Shadow.2018 - (CHINESE MOVE'S CINEMA HD' -> ('Shadow', 2018)."""
@@ -41,7 +43,92 @@ def clean_title(raw):
     return text, year
 
 
+def _sparql(name, year, mode, limit):
+    """Build a Wikidata SPARQL query; `mode` is 'exact' (label literal) or
+    'broad' (case-insensitive label match)."""
+    if mode == "exact":
+        label = json.dumps(name)
+        sel = ("SELECT ?film ?lbl ?date ?imdb WHERE { "
+               "?film wdt:P31/wdt:P279* wd:Q11424; rdfs:label %s@en; "
+               "wdt:P577 ?date; wdt:P345 ?imdb. " % label)
+    else:
+        lc = json.dumps(name.lower())
+        sel = ("SELECT ?film ?lbl ?date ?imdb WHERE { "
+               "?film wdt:P31/wdt:P279* wd:Q11424; rdfs:label ?lbl; "
+               "wdt:P577 ?date; wdt:P345 ?imdb. "
+               "FILTER(LANG(?lbl) = \"en\") "
+               "FILTER(LCASE(STR(?lbl)) = LCASE(STR(%s))) " % lc)
+    year_filter = ""
+    if year:
+        year_filter = "FILTER(YEAR(?date) = %d)" % int(year)
+    return sel + "%s} ORDER BY DESC(?date) LIMIT %d" % (year_filter, int(limit))
+
+
+def _sparql_fetch(query, timeout):
+    url = WIKIDATA + "?format=json&query=" + urllib.parse.quote(query)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.load(resp)
+    except Exception:
+        return None
+
+
+def _candidates_from(data, fallback_title, limit):
+    rows = (data or {}).get("results", {}).get("bindings") or []
+    out = []
+    seen = set()
+    for row in rows:
+        imdb = (row.get("imdb") or {}).get("value") or ""
+        if not imdb or imdb in seen:
+            continue
+        seen.add(imdb)
+        label = (row.get("lbl") or {}).get("value") or fallback_title
+        date = (row.get("date") or {}).get("value") or ""
+        yr = int(date[:4]) if date[:4].isdigit() else None
+        out.append({"imdb": imdb, "title": label, "year": yr})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _wikidata_search(name, year, timeout, limit):
+    """Exact label match first; broader case-insensitive fallback when empty."""
+    for mode in ("exact", "broad"):
+        data = _sparql_fetch(_sparql(name, year, mode, limit), timeout)
+        candidates = _candidates_from(data, name, limit)
+        if candidates:
+            return candidates
+    return []
+
+
+def search_wikidata(title, year=None, timeout=20, limit=5):
+    """Multi-candidate IMDb lookup: [{imdb, title, year}, ...], deduplicated by
+    IMDb id and cached."""
+    raw = (title or "").strip()
+    if not raw:
+        return []
+    name, found_year = clean_title(raw)
+    if not name:
+        return []
+    if year is None:
+        year = found_year
+    cache_key = ("search", raw.lower(), year)
+    now = time.time()
+    with _IMDB_LOCK:
+        hit = _IMDB_CACHE.get(cache_key)
+        if hit and now - hit[0] < _IMDB_TTL:
+            return list(hit[1])
+    candidates = _wikidata_search(name, year, timeout, limit)
+    with _IMDB_LOCK:
+        if len(_IMDB_CACHE) > 256:
+            _IMDB_CACHE.clear()
+        _IMDB_CACHE[cache_key] = (now, candidates)
+    return candidates
+
+
 def wikidata_imdb(title, year, timeout=20):
+    """Top IMDb id for a title, or None."""
     if not title:
         return None
     cache_key = (title.lower(), year)
@@ -50,24 +137,11 @@ def wikidata_imdb(title, year, timeout=20):
         hit = _IMDB_CACHE.get(cache_key)
         if hit and now - hit[0] < _IMDB_TTL:
             return hit[1]
-    label = json.dumps(title)
-    year_filter = ""
-    if year:
-        year_filter = "FILTER(YEAR(?date) = %d)" % year
-    query = (
-        "SELECT ?film ?imdb ?date WHERE { "
-        "?film wdt:P31/wdt:P279* wd:Q11424; rdfs:label %s@en; "
-        "wdt:P577 ?date; wdt:P345 ?imdb. %s "
-        "} ORDER BY DESC(?date) LIMIT 5" % (label, year_filter))
-    url = WIKIDATA + "?format=json&query=" + urllib.parse.quote(query)
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.load(resp)
-    except Exception:
-        return None
-    rows = data.get("results", {}).get("bindings") or []
-    imdb = rows[0]["imdb"]["value"] if rows else None
+    name, found_year = clean_title(title)
+    if year is None:
+        year = found_year
+    candidates = _wikidata_search(name or title, year, timeout, 5)
+    imdb = candidates[0]["imdb"] if candidates else None
     with _IMDB_LOCK:
         if len(_IMDB_CACHE) > 256:
             _IMDB_CACHE.clear()
@@ -122,22 +196,29 @@ def accept(cues, duration):
     return True, "covers %.0f-%.0f of %.0f min" % (first / 60, last / 60, duration / 60)
 
 
-def find(title, duration, target="en"):
-    """Return (cues, provider, language, note) or None."""
+def find(title, duration, target="en", imdb_id=None):
+    """Return (cues, provider, language, note) or None.
+
+    When `imdb_id` matches ^tt\d{5,10}$ the Wikidata lookup is skipped entirely
+    and Wyzie is queried with the explicit id.
+    """
     name, year = clean_title(title)
-    if not name:
+    if imdb_id and _IMDB_RE.match(imdb_id):
+        imdb = imdb_id
+    else:
+        if not name:
+            return None
+        imdb = wikidata_imdb(name, year)
+    if not imdb:
         return None
-    imdb_id = wikidata_imdb(name, year)
-    if not imdb_id:
-        return None
-    text = wyzie_download(imdb_id, target)
+    text = wyzie_download(imdb, target)
     if not text or not text.lstrip().startswith("WEBVTT"):
         return None
     cues = captions.parse_vtt(text)
     cues = strip_ads(cues)
     ok, note = accept(cues, duration)
     if not ok:
-        return {"rejected": True, "note": note, "imdb": imdb_id}
+        return {"rejected": True, "note": note, "imdb": imdb}
     for i, c in enumerate(cues):
         c["i"] = i
-    return {"cues": cues, "imdb": imdb_id, "lang": target, "note": note}
+    return {"cues": cues, "imdb": imdb, "lang": target, "note": note}

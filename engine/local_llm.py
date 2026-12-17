@@ -12,16 +12,24 @@ import subprocess
 import time
 import urllib.request
 
+import captions
+
 HOME = os.path.expanduser("~")
 LLAMA_SERVER = shutil.which("llama-server") or "/opt/homebrew/bin/llama-server"
 PORT = int(os.environ.get("ALLSUBS_LOCAL_PORT", "8091"))
 
-CANDIDATES = [
-    os.path.join(HOME, "AllSubs", "models", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
-    os.path.join(HOME, "AllSubs", "models", "qwen3-4b-instruct-q4_k_m.gguf"),
-    os.path.join(HOME, "AllSubs", "models", "Qwen3-4B-Q4_K_M.gguf"),
-    os.path.join(HOME, "orchestrator-work", "ModelSwapper", "models", "Qwen3-4B-Q4_K_M.gguf"),
-]
+_MODEL_NAMES = (
+    "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "qwen3-4b-instruct-q4_k_m.gguf",
+    "Qwen3-4B-Q4_K_M.gguf",
+)
+
+# Project checkout first (./allsubs local-model installs into $ROOT/models),
+# then the per-user ~/AllSubs/models fallback.
+CANDIDATES = (
+    [os.path.join(captions.PROJECT_DIR, "models", name) for name in _MODEL_NAMES]
+    + [os.path.join(HOME, "AllSubs", "models", name) for name in _MODEL_NAMES]
+)
 
 
 def model_path():
@@ -47,7 +55,7 @@ class LocalTranslator(object):
         if not self.path:
             raise RuntimeError(
                 "no local model found; set ALLSUBS_LOCAL_MODEL or put a GGUF in "
-                "~/AllSubs/models/")
+                "%s/models/" % captions.PROJECT_DIR)
 
     def __enter__(self):
         model = str(self.path)

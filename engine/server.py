@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import gzip
+import hmac
 import html
+import importlib.util
 import json
 import os
 import queue
 import re
+import secrets
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -31,6 +35,9 @@ JOBS_LOCK = threading.Lock()
 SEM = threading.Semaphore(MAX_WORKERS)
 LOG_PATH = os.path.join(captions.DATA_DIR, "engine.log")
 
+TOKEN_PATH = os.path.join(captions.DATA_DIR, "auth.token")
+AUTH_TOKEN = ""
+
 
 def log(msg):
     line = "%s %s" % (time.strftime("%H:%M:%S"), msg)
@@ -47,19 +54,105 @@ def now():
     return time.time()
 
 
+# ---------------------------------------------------------------- auth token
+
+def load_or_create_token():
+    """ALLSUBS_TOKEN env wins; else read the on-disk token; else create one (0600)."""
+    env = os.environ.get("ALLSUBS_TOKEN") or ""
+    if env:
+        return env
+    if os.path.exists(TOKEN_PATH):
+        try:
+            with open(TOKEN_PATH) as fh:
+                tok = fh.read().strip()
+            if tok:
+                return tok
+        except OSError:
+            pass
+    return rotate_token()
+
+
+def rotate_token():
+    """Generate a fresh pairing token, write it atomically with 0600 perms."""
+    tok = secrets.token_hex(24)
+    tmp = TOKEN_PATH + ".tmp"
+    try:
+        with open(tmp, "w") as fh:
+            fh.write(tok + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, TOKEN_PATH)
+        try:
+            os.chmod(TOKEN_PATH, 0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        log("rotate_token: could not persist token: %s" % exc)
+    global AUTH_TOKEN
+    AUTH_TOKEN = tok
+    return tok
+
+
+def current_token():
+    """Live token: ALLSUBS_TOKEN env is re-read on every request so rotating the
+    env var takes effect without a restart."""
+    return os.environ.get("ALLSUBS_TOKEN") or AUTH_TOKEN
+
+
+AUTH_TOKEN = load_or_create_token()
+
+
+def _is_authorized(handler):
+    tok = current_token()
+    if not tok:
+        return True
+    auth = handler.headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        if hmac.compare_digest(auth[7:].strip(), tok):
+            return True
+    xt = handler.headers.get("X-AllSubs-Token") or ""
+    if xt and hmac.compare_digest(xt.strip(), tok):
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- state
+
 def _setup_state():
     captions.load_env()
+    try:
+        youtube_api = importlib.util.find_spec("youtube_transcript_api") is not None
+    except Exception:
+        youtube_api = False
+    whisper = os.path.exists(captions.WHISPER_BIN)
+    model = os.path.exists(captions.WHISPER_MODEL)
+    deepseek_key = bool(os.environ.get("DEEPSEEK_API_KEY"))
+    wyzie_key = bool(os.environ.get("WYZIE_API_KEY"))
+    cloud_key = bool(os.environ.get("OPENROUTER_API_KEY"))
+    local_ok = _local_available()
     return {
         "ok": True,
         "version": VERSION,
-        "whisper": os.path.exists(captions.WHISPER_BIN),
-        "model": os.path.exists(captions.WHISPER_MODEL),
+        "whisper": whisper,
+        "model": model,
         "ytdlp": bool(captions.YTDLP and os.path.exists(captions.YTDLP)),
-        "deepseek_key": bool(os.environ.get("DEEPSEEK_API_KEY")),
-        "wyzie_key": bool(os.environ.get("WYZIE_API_KEY")),
-        "cloud_key": bool(os.environ.get("OPENROUTER_API_KEY")),
-        "local": _local_available(),
+        "ffmpeg": os.path.exists(captions.FFMPEG),
+        "youtube_api": youtube_api,
+        "deepseek_key": deepseek_key,
+        "wyzie_key": wyzie_key,
+        "cloud_key": cloud_key,
+        "local": local_ok,
+        "cache_mb": captions.cache_size_mb(),
+        "auth_required": True,
         "ram_gb": round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9, 1),
+        "capabilities": {
+            "retrieve_youtube": "ready" if youtube_api else "missing_pkg",
+            "retrieve_library": "ready" if wyzie_key else "missing_key",
+            "local_asr": "ready" if (whisper and model) else (
+                "missing_binary" if not whisper else "missing_model"),
+            "translate_cloud": "ready" if deepseek_key else "missing_key",
+            "cloud_asr": "ready" if cloud_key else "missing_key",
+            "translate_offline": "ready" if local_ok else "unavailable",
+        },
     }
 
 
@@ -71,10 +164,13 @@ def _local_available():
         return False
 
 
+# ---------------------------------------------------------------- jobs
+
 class Job(object):
     def __init__(self, job_id, url, target="en", mode="fast", limit=None,
                  translator="cloud", duration_hint=None, asr="local",
-                 skip_library=False, media_url=None, title_hint=None, cookies=False):
+                 skip_library=False, media_url=None, title_hint=None, cookies=False,
+                 imdb_id=None):
         self.id = job_id
         self.url = url
         self.target = target
@@ -87,12 +183,13 @@ class Job(object):
         self.media_url = media_url
         self.title_hint = title_hint
         self.cookies = cookies
+        self.imdb_id = imdb_id
         self.title = ""
         self.duration = 0.0
         self.status = "queued"
         self.stage = "Queued"
         self.progress = 0.0
-        self.source = None          # "native" | "asr"
+        self.source = None          # "native" | "asr" | "cloud" | ...
         self.lang = None
         self.cues = []
         self.version = 0
@@ -107,12 +204,19 @@ class Job(object):
         self.updated = now()
         self.lock = threading.Lock()
         self.disk_lock = threading.Lock()
+        self.cancel_event = threading.Event()
+        self._procs = set()
+        self._pre_align_cues = None
+        self.align = None
+        self._cond = threading.Condition()
 
     def set(self, **kw):
         with self.lock:
             for k, v in kw.items():
                 setattr(self, k, v)
             self.updated = now()
+        with self._cond:
+            self._cond.notify_all()
 
     def add_cues(self, cues):
         with self.lock:
@@ -122,6 +226,36 @@ class Job(object):
                 self.cues.append(c)
             self.version += 1
             self.updated = now()
+        with self._cond:
+            self._cond.notify_all()
+
+    def cancel(self):
+        """Cancel the job: signal every subprocess, mark cancelled, wake SSE clients."""
+        with self.lock:
+            self.cancel_event.set()
+            self.status = "cancelled"
+            self.stage = "Cancelled"
+            self.updated = now()
+            procs = list(self._procs)
+        for p in procs:
+            try:
+                if p.poll() is None:
+                    p.terminate()
+            except Exception:
+                pass
+        for p in procs:
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+        with self._cond:
+            self._cond.notify_all()
+        self.to_disk()
 
     def snapshot(self):
         with self.lock:
@@ -136,6 +270,8 @@ class Job(object):
                 "duration_hint": self.duration_hint,
                 "asr": self.asr, "track": self.track,
                 "usage": dict(self.usage),
+                "imdb_id": self.imdb_id,
+                "align": dict(self.align) if isinstance(self.align, dict) else self.align,
             }
 
     def cue_payload(self, start=0, limit=1000):
@@ -162,6 +298,39 @@ class Job(object):
 
 
 to_vtt = captions.to_vtt
+to_srt = captions.to_srt
+
+
+# ---------------------------------------------------------------- translation routing
+
+def _translate_cues_for_job(job, cues, context=None, workers=4, lt=None):
+    """Route translation through the job's translator.
+
+    A `local` job NEVER reaches the DeepSeek cloud: it uses local_llm's
+    LocalTranslator (pass one in via `lt` to amortise server startup across
+    batches) or raises when no local llama-server/model is available.
+    """
+    ctx = dict(context or {})
+    if job.translator == "local":
+        owned = False
+        if lt is None:
+            try:
+                from local_llm import LocalTranslator
+                lt = LocalTranslator()
+                lt.__enter__()
+                owned = True
+            except Exception as exc:
+                raise RuntimeError(
+                    "Offline translation requested but local llama-server/model "
+                    "is unavailable") from exc
+        try:
+            return captions.translate_cues(cues, job.target, ctx, llm=lt.chat_json,
+                                           workers=workers)
+        finally:
+            if owned:
+                lt.__exit__(None, None, None)
+    return captions.translate_cues(cues, job.target, ctx, workers=workers,
+                                   usage=job.usage)
 
 
 # ---------------------------------------------------------------- pipeline
@@ -171,8 +340,11 @@ def run_job(job):
         try:
             _run_job(job)
         except Exception as exc:  # keep the daemon alive, surface the error
-            log("job %s failed: %s\n%s" % (job.id, exc, traceback.format_exc()))
-            job.set(status="error", stage="Failed", error=str(exc)[:500])
+            if job.cancel_event.is_set():
+                job.set(status="cancelled", stage="Cancelled")
+            else:
+                log("job %s failed: %s\n%s" % (job.id, exc, traceback.format_exc()))
+                job.set(status="error", stage="Failed", error=str(exc)[:500])
             job.to_disk()
 
 
@@ -193,11 +365,11 @@ def _run_job(job):
                 for c in cues:
                     c["dst"] = c["src"]
             else:
-                translated = captions.translate_cues(
-                    cues, job.target, {"title": job.title},
-                    workers=4, usage=job.usage)
+                translated = _translate_cues_for_job(job, cues, {"title": job.title})
                 for c in cues:
                     c["dst"] = translated.get(c["i"], c["src"])
+            if job.cancel_event.is_set():
+                return
             job.add_cues(cues)
             job.set(status="done", stage="Captions ready (YouTube)", progress=1.0,
                     source="youtube", lang=yt.get("lang"), duration=job.duration_hint or 0,
@@ -213,8 +385,15 @@ def _run_job(job):
         job.set(title=pre.get("title") or "", duration=pre.get("duration") or 0)
         if pre.get("found") and pre["found"].get("cues") and not job.skip_library:
             cues = pre["found"]["cues"]
-            for c in cues:
-                c["dst"] = c["src"]
+            if job.target and (pre["found"].get("lang") or "").startswith(job.target):
+                for c in cues:
+                    c["dst"] = c["src"]
+            else:
+                translated = _translate_cues_for_job(job, cues, {"title": job.title})
+                for c in cues:
+                    c["dst"] = translated.get(c["i"], c["src"])
+            if job.cancel_event.is_set():
+                return
             job.add_cues(cues)
             job.set(status="done", stage="Captions ready (library)", progress=1.0,
                     source="wyzie", lang=pre["found"].get("lang"),
@@ -239,6 +418,8 @@ def _run_job(job):
             log("job %s: page probe failed (%s); using stream URL" % (job.id, exc))
             meta = {"title": job.title_hint or "", "duration": 0, "subtitles": {},
                     "automatic_captions": {}}
+    if job.cancel_event.is_set():
+        return
     job.set(title=meta["title"] or job.title_hint or "",
             duration=meta["duration"] or job.duration_hint or 0)
     log("job %s: %s (%ss) native subs=%s" % (
@@ -265,11 +446,11 @@ def _run_job(job):
                     c["dst"] = c["src"]
             else:
                 # found a usable track, but not in the viewer's language: translate it
-                translated = captions.translate_cues(
-                    cues, job.target, {"title": job.title},
-                    workers=4, usage=job.usage)
+                translated = _translate_cues_for_job(job, cues, {"title": job.title})
                 for c in cues:
                     c["dst"] = translated.get(c["i"], c["src"])
+            if job.cancel_event.is_set():
+                return
             job.add_cues(cues)
             job.set(status="done", stage="Captions ready (%s)" % code, progress=1.0,
                     source="native", lang=code,
@@ -285,7 +466,8 @@ def _run_job(job):
             and job.translator != "local"):
         job.set(status="searching", stage="Searching subtitle libraries", progress=0.08)
         try:
-            found = providers.find(job.title, dur_for_lib, job.target)
+            found = providers.find(job.title, dur_for_lib, job.target,
+                                   imdb_id=job.imdb_id)
         except Exception as exc:
             found = None
             log("job %s: provider error: %s" % (job.id, exc))
@@ -298,11 +480,11 @@ def _run_job(job):
                 for c in cues:
                     c["dst"] = c["src"]
             else:
-                translated = captions.translate_cues(
-                    cues, job.target, {"title": job.title},
-                    workers=4, usage=job.usage)
+                translated = _translate_cues_for_job(job, cues, {"title": job.title})
                 for c in cues:
                     c["dst"] = translated.get(c["i"], c["src"])
+            if job.cancel_event.is_set():
+                return
             job.add_cues(cues)
             job.set(status="done", stage="Captions ready (library)", progress=1.0,
                     source="wyzie", lang=found.get("lang"), duration=dur_for_lib,
@@ -325,13 +507,25 @@ def _run_job(job):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def _register_proc(job, p):
+    with job.lock:
+        job._procs.add(p)
+
+
 def _run_asr_pipeline(job, workdir):
     full = {}
+    worker_err = [None]
+
+    def proc_hook(p):
+        _register_proc(job, p)
 
     def fetch_full():
         try:
             full["path"] = captions.download_audio(
-                job.media_url or job.url, workdir, job.id, cookies=job.cookies)
+                job.media_url or job.url, workdir, job.id, cookies=job.cookies,
+                cancel_event=job.cancel_event, proc_hook=proc_hook)
+        except captions.CancelledError as exc:
+            full["error"] = exc
         except Exception as exc:  # reported after the opening is captioned
             full["error"] = exc
 
@@ -341,9 +535,13 @@ def _run_asr_pipeline(job, workdir):
     # Cloud mode skips local whisper language detection so it starts faster and works
     # even without the 1.5 GB local speech model installed.
     if job.asr == "cloud" and cloud_asr.available():
+        if job.cancel_event.is_set():
+            return
         dl.join()
         audio = full.get("path")
         if not audio:
+            if isinstance(full.get("error"), captions.CancelledError):
+                raise full["error"]
             raise RuntimeError("audio download failed: %s" % full.get("error"))
         total = captions.duration_of(audio)
         if job.limit:
@@ -354,6 +552,8 @@ def _run_asr_pipeline(job, workdir):
             _cloud_pass(job, audio, workdir, plan)
             if not job.cues:
                 raise RuntimeError("cloud pass returned zero cues")
+            if job.cancel_event.is_set():
+                return
             job.set(status="done", stage="Captions ready (cloud)", progress=1.0,
                     source="cloud",
                     track={"kind": "cloud", "lang": job.lang or "auto",
@@ -362,6 +562,8 @@ def _run_asr_pipeline(job, workdir):
             _cache(job)
             log("job %s: done (cloud), %d cues" % (job.id, len(job.cues)))
             return
+        except captions.CancelledError:
+            raise
         except Exception as exc:
             log("job %s: cloud pass failed (%s); falling back to local" % (job.id, exc))
             with job.lock:
@@ -372,7 +574,10 @@ def _run_asr_pipeline(job, workdir):
     if job.asr != "cloud":
         try:
             prefix = captions.download_audio_range(
-                job.media_url or job.url, workdir, 120, cookies=job.cookies)
+                job.media_url or job.url, workdir, 120, cookies=job.cookies,
+                cancel_event=job.cancel_event, proc_hook=proc_hook)
+        except captions.CancelledError:
+            raise
         except Exception as exc:
             log("job %s: section fetch failed (%s); using the full download" % (job.id, exc))
 
@@ -381,7 +586,9 @@ def _run_asr_pipeline(job, workdir):
         if job.limit:
             total = min(total, float(job.limit))
         code, conf = captions.detect_language(prefix, min(total, 120.0),
-                                              window_span=min(total, 120.0))
+                                              window_span=min(total, 120.0),
+                                              cancel_event=job.cancel_event,
+                                              proc_hook=proc_hook)
         if not code or conf < 0.85:
             log("job %s: opening language uncertain (%s p=%.2f); waiting for full audio" % (
                 job.id, code, conf))
@@ -402,11 +609,15 @@ def _run_asr_pipeline(job, workdir):
         dl.join()
         audio = full.get("path")
         if not audio:
+            if isinstance(full.get("error"), captions.CancelledError):
+                raise full["error"]
             raise RuntimeError("audio download failed: %s" % full.get("error"))
         total = captions.duration_of(audio)
         if job.limit:
             total = min(total, float(job.limit))
-        lang, _conf = captions.detect_language(audio, total)
+        lang, _conf = captions.detect_language(audio, total,
+                                               cancel_event=job.cancel_event,
+                                               proc_hook=proc_hook)
         lang = lang or "auto"
         plan = captions.plan_chunks(total, limit=job.limit, schedule=[30, 90, 180, 300])
         job.set(lang=lang, duration=total, status="asr",
@@ -421,34 +632,61 @@ def _run_asr_pipeline(job, workdir):
     last_src = [""]
 
     def translate_worker():
-        """Translate finished chunks while the next chunk is being transcribed."""
+        """Translate finished chunks while the next chunk is being transcribed.
+
+        Every queued item ends with pending.task_done() (finally), and any error
+        is parked in worker_err[0] + signals the job's cancel_event so the
+        producer loop can never block on a dead worker.
+        """
         while True:
-            cues = pending.get()
-            if cues is None:
-                pending.task_done()
+            try:
+                cues = pending.get()
+            except Exception as exc:
+                worker_err[0] = exc
                 return
-            t0 = time.time()
-            if job.target and lang and lang.startswith(job.target):
-                for c in cues:
-                    c["dst"] = c["src"]
-            elif job.translator == "local":
-                for c in cues:
-                    c["dst"] = ""
-            else:
-                translated = captions.translate_cues(
-                    cues, job.target,
-                    {"title": job.title, "glossary": job.glossary,
-                     "previous": last_src[0]},
-                    usage=job.usage)
-                for c in cues:
-                    c["dst"] = translated.get(c["i"], "")
-            if cues:
-                last_src[0] = " / ".join(c["src"] for c in cues[-2:])
-            job.add_cues(cues)
-            timings["translate"] += time.time() - t0
-            job.set(stage="Transcribing \u00b7 %d cues" % len(job.cues))
-            job.to_disk()
-            pending.task_done()
+            try:
+                if cues is None:
+                    return
+                t0 = time.time()
+                if job.target and lang and lang.startswith(job.target):
+                    for c in cues:
+                        c["dst"] = c["src"]
+                elif job.translator == "local":
+                    # deferred: _translate_local owns the llama-server lifecycle
+                    for c in cues:
+                        c["dst"] = ""
+                else:
+                    translated = _translate_cues_for_job(
+                        job, cues,
+                        {"title": job.title, "glossary": job.glossary,
+                         "previous": last_src[0]})
+                    for c in cues:
+                        c["dst"] = translated.get(c["i"], "")
+                if cues:
+                    last_src[0] = " / ".join(c["src"] for c in cues[-2:])
+                if job.cancel_event.is_set():
+                    return
+                job.add_cues(cues)
+                timings["translate"] += time.time() - t0
+                job.set(stage="Transcribing · %d cues" % len(job.cues))
+                job.to_disk()
+            except Exception as exc:
+                worker_err[0] = exc
+                job.cancel_event.set()
+                return
+            finally:
+                pending.task_done()
+
+    def _put(cues):
+        """Put with a timeout loop so a dead worker or cancel can never block us."""
+        while True:
+            if job.cancel_event.is_set() or worker_err[0]:
+                return False
+            try:
+                pending.put(cues, timeout=0.5)
+                return True
+            except queue.Full:
+                continue
 
     def process_plan(media_src, chunk_plan):
         """Slice each chunk lazily (overlapping next-chunk cut with whisper) and clean up."""
@@ -456,22 +694,27 @@ def _run_asr_pipeline(job, workdir):
             return
         with ThreadPoolExecutor(max_workers=1) as cutter:
             next_fut = cutter.submit(
-                captions.cut_chunk, media_src, workdir, *chunk_plan[0])
+                captions.cut_chunk, media_src, workdir, *chunk_plan[0],
+                cancel_event=job.cancel_event, proc_hook=proc_hook)
             for pos, (chunk_idx, offset, length) in enumerate(chunk_plan):
-                if job.status == "cancelled":
+                if job.cancel_event.is_set() or worker_err[0]:
                     return
                 path = next_fut.result()
                 if pos + 1 < len(chunk_plan):
                     next_fut = cutter.submit(
-                        captions.cut_chunk, media_src, workdir, *chunk_plan[pos + 1])
+                        captions.cut_chunk, media_src, workdir, *chunk_plan[pos + 1],
+                        cancel_event=job.cancel_event, proc_hook=proc_hook)
                 base = os.path.join(workdir, "c%03d" % (chunk_idx + 1))
                 try:
                     t0 = time.time()
-                    silences = captions.silence_intervals(path)
+                    silences = captions.silence_intervals(
+                        path, cancel_event=job.cancel_event, proc_hook=proc_hook)
                     if captions.is_mostly_silent(silences, length):
                         cues = []
                     else:
-                        cues, _detected = captions.transcribe_chunk(path, base, lang)
+                        cues, _detected = captions.transcribe_chunk(
+                            path, base, lang, cancel_event=job.cancel_event,
+                            proc_hook=proc_hook)
                         cues = captions.filter_segments(cues, silences, lang)
                         cues = captions.split_display(cues)
                         # Snap BEFORE adding chunk offset so timestamps match the chunk WAV!
@@ -481,9 +724,11 @@ def _run_asr_pipeline(job, workdir):
                             c["end"] = round(c["end"] + offset, 3)
                     timings["asr"] += time.time() - t0
                     if cues:
-                        pending.put(cues)
-                    job.set(stage="Transcribing %d cues" % (len(job.cues) + len(cues)),
-                            progress=min(0.1 + 0.8 * (offset + length) / max(total, 1), 0.9))
+                        if not _put(cues):
+                            return
+                    if not job.cancel_event.is_set():
+                        job.set(stage="Transcribing %d cues" % (len(job.cues) + len(cues)),
+                                progress=min(0.1 + 0.8 * (offset + length) / max(total, 1), 0.9))
                 finally:
                     for p in (path, base + ".json"):
                         try:
@@ -510,13 +755,43 @@ def _run_asr_pipeline(job, workdir):
                 rest = captions.plan_chunks(total, limit=job.limit,
                                             start_at=120.0, first_index=100,
                                             schedule=[180, 300])
-                if rest:
+                if rest and not job.cancel_event.is_set() and not worker_err[0]:
                     log("job %s: continuing with %d chunks from 120s" % (job.id, len(rest)))
                     process_plan(audio, rest)
     finally:
-        pending.put(None)
-        pending.join()
-        worker.join()
+        # Stop the worker cleanly even on error paths: drain unconsumed queue
+        # items when the worker died or the job was cancelled, then send the
+        # sentinel (waiting out a slow-but-healthy worker) and join bounded.
+        if job.cancel_event.is_set() or worker_err[0]:
+            try:
+                while True:
+                    pending.get_nowait()
+                    pending.task_done()
+            except queue.Empty:
+                pass
+        while True:
+            if job.cancel_event.is_set() or worker_err[0]:
+                try:
+                    while True:
+                        pending.get_nowait()
+                        pending.task_done()
+                except queue.Empty:
+                    pass
+                break
+            try:
+                pending.put(None, timeout=1.0)
+                break
+            except queue.Full:
+                continue
+        deadline = time.time() + 180
+        while pending.unfinished_tasks and time.time() < deadline:
+            time.sleep(0.2)
+        worker.join(timeout=30)
+
+    if job.cancel_event.is_set():
+        return
+    if worker_err[0]:
+        raise worker_err[0]
 
     if not job.cues:
         raise RuntimeError("no speech detected in the audio")
@@ -549,9 +824,15 @@ def _cloud_pass(job, audio, workdir, plan):
     done = [0]
     cost = [0.0]
 
+    def proc_hook(p):
+        _register_proc(job, p)
+
     def work(item):
+        if job.cancel_event.is_set():
+            raise captions.CancelledError("cancelled")
         chunk_idx, offset, length = item
-        path = captions.cut_chunk(audio, workdir, chunk_idx, offset, length)
+        path = captions.cut_chunk(audio, workdir, chunk_idx, offset, length,
+                                  cancel_event=job.cancel_event, proc_hook=proc_hook)
         try:
             cues, usage = cloud_asr.transcribe_chunk(path, job.lang or "auto", job.target)
             cues = captions.snap_to_onsets(cues, path)
@@ -569,6 +850,8 @@ def _cloud_pass(job, audio, workdir, plan):
     job.set(status="asr", stage="Cloud captioning 0/%d" % len(plan), progress=0.1)
     with ThreadPoolExecutor(max_workers=6) as pool:
         for cues, usage in pool.map(work, plan):
+            if job.cancel_event.is_set():
+                raise captions.CancelledError("cancelled")
             if cues:
                 job.add_cues(cues)
             done[0] += 1
@@ -588,19 +871,24 @@ def _translate_local(job):
     """Offline translation pass: whisper is finished, so the small model owns RAM."""
     from local_llm import LocalTranslator
     step = 20
-    with LocalTranslator() as lt:
+    try:
+        lt = LocalTranslator()
+        lt.__enter__()
+    except Exception as exc:
+        raise RuntimeError(
+            "Offline translation requested but local llama-server/model is unavailable") from exc
+    try:
         total = len(job.cues)
         job.set(status="translate", stage="Translating on this Mac", progress=0.82)
         for start in range(0, total, step):
-            if job.status == "cancelled":
+            if job.cancel_event.is_set():
                 return
             with job.lock:
                 batch = list(job.cues[start:start + step])
             if not batch:
                 break
-            res = captions.translate_cues(
-                batch, job.target, {"title": job.title, "glossary": job.glossary},
-                batch=step, llm=lt.chat_json)
+            res = _translate_cues_for_job(
+                job, batch, {"title": job.title, "glossary": job.glossary}, lt=lt)
             with job.lock:
                 for c in batch:
                     c["dst"] = res.get(c["i"]) or c.get("dst") or c["src"]
@@ -619,10 +907,10 @@ def _translate_local(job):
                     snapshot = list(job.cues)
                 for start in range(0, len(snapshot), step):
                     batch = snapshot[start:start + step]
-                    res = captions.translate_cues(
-                        batch, job.target,
+                    res = _translate_cues_for_job(
+                        job, batch,
                         {"title": job.title, "synopsis": job.synopsis,
-                         "glossary": job.glossary}, batch=step, llm=lt.chat_json)
+                         "glossary": job.glossary}, lt=lt)
                     with job.lock:
                         for c in batch:
                             if res.get(c["i"]):
@@ -634,15 +922,24 @@ def _translate_local(job):
                 job.to_disk()
             except Exception as exc:
                 log("job %s: local deep pass failed: %s" % (job.id, exc))
+    finally:
+        lt.__exit__(None, None, None)
 
 
-def _deep_pass(job):
-    """Whole-film context + parallel retranslation with prefix caching. Returns elapsed seconds."""
+def _deep_pass(job, lt=None):
+    """Whole-film context + parallel retranslation with prefix caching. Returns elapsed seconds.
+
+    `lt` (a live LocalTranslator) forces the local model so offline jobs never
+    touch the cloud.
+    """
     all_src = [c["src"] for c in job.cues]
     t0 = time.time()
     try:
         job.set(status="deep", stage="Reading the whole film", progress=0.92)
-        info = captions.analyze_film(all_src, job.target, usage=job.usage)
+        if lt is not None:
+            info = captions.analyze_film(all_src, job.target, llm=lt.chat_json)
+        else:
+            info = captions.analyze_film(all_src, job.target, usage=job.usage)
         job.set(synopsis=info["synopsis"], glossary=info["glossary"],
                 register=info.get("register") or "")
         with job.lock:
@@ -665,7 +962,12 @@ def _deep_pass(job):
         def refine(item):
             batch, prev = item
             ctx = dict(base_ctx, previous=prev)
-            res = captions.translate_cues(batch, job.target, ctx, batch=step, usage=job.usage)
+            if lt is not None:
+                res = captions.translate_cues(batch, job.target, ctx, batch=step,
+                                              llm=lt.chat_json)
+            else:
+                res = captions.translate_cues(batch, job.target, ctx, batch=step,
+                                              usage=job.usage)
             with lock:
                 result.update(res)
                 done[0] += len(batch)
@@ -700,7 +1002,9 @@ def _job_audio(job):
     workdir = os.path.join(captions.JOBS_DIR, job.id + "_work")
     os.makedirs(workdir, exist_ok=True)
     return captions.download_audio(job.media_url or job.url, workdir, job.id,
-                                   cookies=job.cookies)
+                                   cookies=job.cookies,
+                                   cancel_event=job.cancel_event,
+                                   proc_hook=lambda p: _register_proc(job, p))
 
 
 def _cache(job):
@@ -713,14 +1017,11 @@ def _cache(job):
 
 def get_or_create(url, target, mode, limit, translator="cloud", duration_hint=None,
                   asr="local", skip_library=False, media_url=None, title_hint=None,
-                  cookies=False, force=False):
-    suffix = "" if translator == "cloud" else "|" + translator
-    if force:
-        suffix += "|ai"
-        skip_library = True
-    if asr != "local":
-        suffix += "|" + asr
-    key = captions.url_key(url, target + suffix)
+                  cookies=False, force=False, imdb_id=None):
+    """One cache entry per output-affecting option set (schema v2)."""
+    key_parts = [target, mode, "lim%s" % int(limit) if limit else "full",
+                 translator, asr, "ai" if force else "auto", imdb_id or "", "v2"]
+    key = captions.url_key(url, "|".join(key_parts))
     with JOBS_LOCK:
         job = JOBS.get(key)
         if job and job.status not in ("error", "cancelled"):
@@ -728,7 +1029,7 @@ def get_or_create(url, target, mode, limit, translator="cloud", duration_hint=No
         cached = captions.load_cache(key)
         if cached and cached.get("cues") and cached.get("status") == "done":
             job = Job(key, url, target, mode, limit, translator, duration_hint, asr,
-                      skip_library, media_url, title_hint, cookies)
+                      skip_library, media_url, title_hint, cookies, imdb_id)
             job.title = cached.get("title") or ""
             job.duration = cached.get("duration") or 0
             job.source = cached.get("source")
@@ -747,7 +1048,7 @@ def get_or_create(url, target, mode, limit, translator="cloud", duration_hint=No
             log("job %s: served from cache" % key)
             return job, False
         job = Job(key, url, target, mode, limit, translator, duration_hint, asr,
-                  skip_library, media_url, title_hint, cookies)
+                  skip_library, media_url, title_hint, cookies, imdb_id)
         JOBS[key] = job
     threading.Thread(target=run_job, args=(job,), daemon=True).start()
     return job, True
@@ -765,7 +1066,8 @@ def load_existing_jobs():
             job = Job(data["id"], data.get("url", ""), data.get("target", "en"),
                       data.get("mode", "fast"), None, data.get("translator", "cloud"))
             for k in ("title", "duration", "status", "stage", "progress", "source",
-                      "lang", "version", "pass2", "synopsis", "glossary", "track", "usage"):
+                      "lang", "version", "pass2", "synopsis", "glossary", "track",
+                      "usage", "align", "imdb_id"):
                 if k in data and data[k] is not None:
                     setattr(job, k, data[k])
             job.cues = data.get("cues") or []
@@ -778,15 +1080,213 @@ def load_existing_jobs():
             continue
 
 
-# ---------------------------------------------------------------- HTTP
+# ---------------------------------------------------------------- HTTP helpers
 
-CORS = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Allow-Private-Network": "true",
-    "Access-Control-Max-Age": "600",
+_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "[::1]", "::1", "")
+_ORIGIN_EXT = re.compile(r"^chrome-extension://[a-z]{32}$")
+_ORIGIN_HTTP = re.compile(r"^http://(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$")
+
+
+def _normalize_host(host):
+    """Lowercase, strip ':port' (leaving IPv6 brackets intact)."""
+    host = (host or "").strip().lower()
+    if host.startswith("["):
+        end = host.find("]")
+        if end > 0:
+            return host[:end + 1]
+        return host
+    if host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host
+
+
+def _origin_allowed(origin):
+    origin = (origin or "").strip()
+    if not origin:
+        return True
+    if _ORIGIN_EXT.match(origin):
+        return True
+    return bool(_ORIGIN_HTTP.match(origin))
+
+
+class AllSubsHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+_ROUTE_LABELS = {
+    "youtube": "YouTube", "native": "Native", "wyzie": "Library",
+    "asr": "Local ASR", "cloud": "Cloud ASR", "imported": "Imported",
 }
+
+_CSS = """
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#0b0d12;color:#d6dae2}
+.wrap{max-width:1000px;margin:0 auto;padding:34px 22px 64px}
+h1{font-size:22px;margin:0 0 2px;color:#fff;letter-spacing:-.01em}
+h1 .ver{font-weight:400;font-size:13px;color:#8b93a3;margin-left:8px}
+.sub{color:#8b93a3;margin:0 0 22px;font-size:13px}
+a{color:#6ea8fe;text-decoration:none}
+a:hover{text-decoration:underline}
+.cards{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 26px}
+.badge{background:#131926;border:1px solid #222c40;border-radius:9px;padding:8px 13px;font-size:12px;color:#9aa3b5}
+.badge b{display:block;color:#e8ebf2;font-size:13px;font-weight:600;margin-top:2px}
+.ok{color:#3ddc84}.warn{color:#f2c14e}.bad{color:#ff6b6b}.dim{color:#8b93a3}
+h2{font-size:15px;color:#e8ebf2;margin:26px 0 10px}
+table{width:100%;border-collapse:collapse;background:#10141d;border:1px solid #222c40;border-radius:10px;overflow:hidden}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid #1a2130;font-size:13px;vertical-align:top}
+th{color:#8b93a3;font-weight:600;background:#131926;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+tr:last-child td{border-bottom:none}
+td.mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.pill{display:inline-block;padding:1px 9px;border-radius:10px;font-size:11px;font-weight:600;border:1px solid #2b364c;color:#9aa3b5;white-space:nowrap}
+.pill.ok{background:rgba(61,220,132,.1);border-color:rgba(61,220,132,.35);color:#3ddc84}
+.pill.bad{background:rgba(255,107,107,.1);border-color:rgba(255,107,107,.35);color:#ff6b6b}
+.pill.warn{background:rgba(242,193,78,.1);border-color:rgba(242,193,78,.35);color:#f2c14e}
+.pill.run{background:rgba(110,168,254,.1);border-color:rgba(110,168,254,.35);color:#6ea8fe}
+.empty{color:#6c7588;font-size:13px}
+.tokebox{background:#10141d;border:1px dashed #2e3a55;border-radius:12px;padding:20px;margin:20px 0}
+.token{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:16px;letter-spacing:.06em;color:#7ee2a8;word-break:break-all;user-select:all}
+button{background:#2563eb;border:0;color:#fff;border-radius:8px;padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer;margin-right:8px}
+button:hover{background:#1d4ed8}
+button.ghost{background:#1b2333;border:1px solid #2b364c}
+button.ghost:hover{background:#232e45}
+code{background:#131926;border:1px solid #222c40;padding:2px 6px;border-radius:5px;font-size:12px}
+ol,ul{padding-left:20px}
+li{margin:6px 0;color:#b9c0cf}
+.status-line{font-size:12px;color:#8b93a3;margin-top:10px}
+"""
+
+
+def _page(title, body):
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>%s</title><style>%s</style></head><body>%s</body></html>"
+            % (html.escape(title), _CSS, body))
+
+
+def _badge(label, value, cls):
+    return "<span class='badge'>%s<b class='%s'>%s</b></span>" % (
+        html.escape(label), cls, html.escape(str(value)))
+
+
+def _job_rows_html():
+    jobs = sorted(JOBS.values(), key=lambda x: -x.created)
+    if not jobs:
+        return "<p class='empty'>No jobs yet — create one via the extension or POST /api/jobs.</p>"
+    out = []
+    for j in jobs:
+        snap = j.snapshot()
+        status = str(snap.get("status") or "?")
+        cls = {"done": "ok", "error": "bad", "cancelled": "warn"}.get(status, "run")
+        route = _ROUTE_LABELS.get(snap.get("source") or "", snap.get("source") or "—")
+        title = (snap.get("title") or snap.get("url") or "")[:70]
+        usage = snap.get("usage") or {}
+        try:
+            cost = float(usage.get("estimated_usd") or 0)
+        except (TypeError, ValueError):
+            cost = 0.0
+        try:
+            pct = int(round(float(snap.get("progress") or 0) * 100))
+        except (TypeError, ValueError):
+            pct = 0
+        out.append(
+            "<tr><td class='mono'>%s</td><td>%s</td>"
+            "<td><span class='pill run'>%s</span></td>"
+            "<td><span class='pill %s'>%s</span></td>"
+            "<td>%d%%</td><td>%d</td><td>$%.4f</td><td>%s</td></tr>" % (
+                html.escape(str(snap.get("id") or "")),
+                html.escape(str(title)),
+                html.escape(str(route)),
+                cls, html.escape(status), pct,
+                int(snap.get("count") or 0), cost,
+                html.escape(str(snap.get("stage") or ""))))
+    return "".join(out)
+
+
+def _dashboard_page():
+    state = _setup_state()
+    caps = state.get("capabilities") or {}
+
+    def cap(label, key):
+        v = caps.get(key, "unknown")
+        return _badge(label, v, "ok" if v == "ready" else "warn")
+
+    badges = "".join([
+        cap("YouTube captions", "retrieve_youtube"),
+        cap("Subtitle library", "retrieve_library"),
+        cap("Local ASR", "local_asr"),
+        cap("Cloud ASR", "cloud_asr"),
+        cap("Cloud translate", "translate_cloud"),
+        cap("Offline translate", "translate_offline"),
+        _badge("Media cache",
+               "%.0f MB" % float(state.get("cache_mb") or 0), "dim"),
+        _badge("RAM", "%.1f GB" % float(state.get("ram_gb") or 0), "dim"),
+    ])
+    header = ("<h1>All Subs <span class='ver'>engine v%s</span></h1>"
+              "<p class='sub'>Local caption engine · %s · "
+              "<a href='/pair'>Pair with the extension</a></p>" % (
+                  html.escape(VERSION), html.escape(time.strftime("%Y-%m-%d %H:%M:%S"))))
+    table = ("<h2>Jobs</h2><table><tr><th>ID</th><th>Title</th><th>Route</th>"
+             "<th>Status</th><th>Progress</th><th>Cues</th><th>Est. cost</th>"
+             "<th>Stage</th></tr>%s</table>" % _job_rows_html())
+    return _page("All Subs engine", "<div class='wrap'>%s<div class='cards'>%s</div>%s</div>" % (
+        header, badges, table))
+
+
+def _pair_page():
+    tok = current_token() or ""
+    state = _setup_state()
+    caps = state.get("capabilities") or {}
+    cap_list = "".join("<li>%s: <b class='%s'>%s</b></li>" % (
+        html.escape(k.replace("_", " ").capitalize()),
+        "ok" if v == "ready" else "warn",
+        html.escape(str(v))) for k, v in sorted(caps.items()))
+    body = (
+        "<div class='wrap'>"
+        "<h1>All Subs <span class='ver'>pairing</span></h1>"
+        "<p class='sub'>Connect the Chrome extension to this engine on this Mac.</p>"
+        "<div class='tokebox'><p class='dim' style='margin:0 0 8px'>Paste this token into "
+        "<b>Extension Settings &rarr; Engine token</b>:</p>"
+        "<div class='token' id='tok'>%s</div>"
+        "<div style='margin-top:14px'><button id='copybtn' onclick='copyTok()'>Copy token</button>"
+        "<a href='/health'><button class='ghost'>Health check</button></a></div>"
+        "<p class='status-line' id='status'>Checking engine&hellip;</p></div>"
+        "<h2>Engine status</h2><ul>%s</ul>"
+        "<h2>How to pair</h2>"
+        "<ol><li>Open the All Subs extension and go to Settings.</li>"
+        "<li>Paste the token above into the engine token field.</li>"
+        "<li>Open any video page &mdash; captions load from this engine.</li></ol>"
+        "<p class='status-line'>The engine only accepts requests from 127.0.0.1 and "
+        "chrome-extension pages; every API call needs this token.</p>"
+        "<script>"
+        "function copyTok(){var t=document.getElementById('tok').textContent;"
+        "if(navigator.clipboard&&navigator.clipboard.writeText){"
+        "navigator.clipboard.writeText(t).then(function(){flash('Copied!')},function(){selCopy()});}"
+        "else{selCopy()}}"
+        "function selCopy(){var r=document.createRange();r.selectNodeContents(document.getElementById('tok'));"
+        "var s=getSelection();s.removeAllRanges();s.addRange(r);"
+        "flash(document.execCommand('copy')?'Copied!':'Select the token and copy manually');s.removeAllRanges();}"
+        "function flash(m){var b=document.getElementById('copybtn');b.textContent=m;"
+        "setTimeout(function(){b.textContent='Copy token'},2500);}"
+        "fetch('/health').then(function(r){return r.json()}).then(function(d){"
+        "document.getElementById('status').textContent="
+        "'Engine v'+d.version+' running. Local ASR: '+d.capabilities.local_asr"
+        +"'. Cloud translate: '+d.capabilities.translate_cloud+'. Cache: '+d.cache_mb+' MB.';})"
+        ".catch(function(){document.getElementById('status').textContent='Engine is not responding on /health';});"
+        "</script>"
+        "</div>") % (html.escape(tok), cap_list)
+    return _page("All Subs — pairing", body)
+
+
+def _parse_sub_text(text, fmt):
+    """Parse imported subtitle text as vtt, srt, or auto-detect."""
+    t = text.lstrip("\ufeff")
+    if fmt == "vtt":
+        return captions.parse_vtt(t)
+    if fmt == "srt":
+        return captions.parse_srt(t)
+    return captions.parse_vtt(t) if re.search(r"(?im)^WEBVTT", t) else captions.parse_srt(t)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -794,6 +1294,38 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def _precheck(self):
+        """Host + Origin validation. Returns False after sending the rejection."""
+        host = _normalize_host(self.headers.get("Host") or "")
+        if host not in _ALLOWED_HOSTS:
+            self._send(403, {"error": "forbidden host"})
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and not _origin_allowed(origin):
+            self._send(403, {"error": "forbidden origin"})
+            return False
+        return True
+
+    def _cors_headers(self):
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            # Never "*": echo the validated Origin back.
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers",
+                         "Content-Type, Authorization, X-AllSubs-Token")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Access-Control-Max-Age", "600")
+
+    def _vary_header(self, use_gzip):
+        parts = []
+        if (self.headers.get("Origin") or "").strip():
+            parts.append("Origin")
+        if use_gzip:
+            parts.append("Accept-Encoding")
+        if parts:
+            self.send_header("Vary", ", ".join(parts))
 
     def _send(self, code, payload, ctype="application/json"):
         if isinstance(payload, bytes):
@@ -811,44 +1343,79 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if use_gzip:
             self.send_header("Content-Encoding", "gzip")
-            self.send_header("Vary", "Accept-Encoding")
-        for k, v in CORS.items():
-            self.send_header(k, v)
+        self._cors_headers()
+        self._vary_header(use_gzip)
         self.end_headers()
         if body:
             self.wfile.write(body)
 
+    def _sse(self, job):
+        """Server-Sent Events stream of job.status snapshots."""
+        self.protocol_version = "HTTP/1.1"
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self._cors_headers()
+        self._vary_header(False)
+        self.end_headers()
+        sent_updated = None
+        try:
+            while True:
+                with job.lock:
+                    updated = job.updated
+                if sent_updated is None or updated != sent_updated:
+                    snap = job.snapshot()
+                    data = json.dumps(snap, ensure_ascii=False,
+                                      separators=(",", ":")).encode()
+                    self.wfile.write(b"event: status\ndata: " + data + b"\n\n")
+                    self.wfile.flush()
+                    sent_updated = updated
+                    if snap.get("status") in ("done", "error", "cancelled"):
+                        break
+                with job._cond:
+                    job._cond.wait(timeout=15)
+                with job.lock:
+                    now_updated = job.updated
+                if now_updated == sent_updated:  # timeout keepalive
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
     def do_OPTIONS(self):
+        if not self._precheck():
+            return
         self._send(204, b"", "text/plain")
 
     def do_GET(self):
+        if not self._precheck():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/") and not _is_authorized(self):
+            return self._send(401, {"error": "unauthorized", "auth_required": True})
 
         if path == "/health":
             payload = _setup_state()
             payload["jobs"] = len(JOBS)
             return self._send(200, payload)
 
+        if path == "/pair":
+            return self._send(200, _pair_page(), "text/html")
+
+        if path in ("/", "/jobs"):
+            return self._send(200, _dashboard_page(), "text/html")
+
         if path == "/api/config":
             return self._send(200, _setup_state())
 
-        if path == "/" or path == "/jobs":
-            rows = "".join(
-                "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                    html.escape(str(j.id)),
-                    html.escape((j.title or j.url)[:60]),
-                    html.escape(str(j.status)),
-                    len(j.cues),
-                    html.escape(str(j.stage)))
-                for j in sorted(JOBS.values(), key=lambda x: -x.created))
-            page = ("<!doctype html><html><body style='font:14px -apple-system;background:#0b0d10;color:#ddd'>"
-                    "<h2 style='color:#fff'>All Subs engine %s</h2><table cellpadding=6>"
-                    "<tr style='color:#888'><th>id</th><th>title</th><th>status</th>"
-                    "<th>cues</th><th>stage</th></tr>%s</table></body></html>" % (
-                        html.escape(VERSION), rows))
-            return self._send(200, page, "text/html")
+        if path == "/api/jobs":
+            return self._send(200, {"jobs": [j.snapshot() for j in sorted(
+                JOBS.values(), key=lambda x: -x.created)]})
 
         m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)$", path)
         if m:
@@ -876,25 +1443,55 @@ class Handler(BaseHTTPRequestHandler):
             payload["stage"] = job.stage
             return self._send(200, payload)
 
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/events$", path)
+        if m:
+            job = JOBS.get(m.group(1))
+            if not job:
+                return self._send(404, {"error": "no such job"})
+            return self._sse(job)
+
         m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)\.vtt$", path)
         if m:
             job = JOBS.get(m.group(1))
             if not job:
                 return self._send(404, "no such job", "text/plain")
+            bilingual = (qs.get("bilingual", ["0"])[0] or "").lower() in ("1", "true", "yes")
             with job.lock:
-                data = to_vtt(job.cues)
+                data = to_vtt(job.cues, bilingual=bilingual)
             return self._send(200, data, "text/vtt")
+
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)\.srt$", path)
+        if m:
+            job = JOBS.get(m.group(1))
+            if not job:
+                return self._send(404, "no such job", "text/plain")
+            bilingual = (qs.get("bilingual", ["0"])[0] or "").lower() in ("1", "true", "yes")
+            with job.lock:
+                data = to_srt(job.cues, bilingual=bilingual)
+            return self._send(200, data, "application/x-subrip")
 
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._precheck():
+            return
         parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._send(400, {"error": "invalid content-length"})
         if length < 0 or length > MAX_POST_BYTES:
             return self._send(413, {"error": "request body too large"})
+
+        if path.startswith("/api/") and not _is_authorized(self):
+            return self._send(401, {"error": "unauthorized", "auth_required": True})
+
+        if path.startswith("/api/") and length > 0:
+            ctype = (self.headers.get("Content-Type") or "").strip().lower()
+            if not ctype.startswith("application/json"):
+                return self._send(415, {"error": "Content-Type must be application/json"})
+
         raw = self.rfile.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode() or "{}")
@@ -903,13 +1500,19 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "bad json"})
 
-        if parsed.path == "/api/prefetch":
+        if path == "/api/prefetch":
+            # Strict offline policy: never touch the network for local jobs.
+            if (body.get("translator") or "cloud") == "local":
+                return self._send(200, {"ok": True, "skipped": "local"})
             url = (body.get("url") or "").strip()
             target = body.get("target") or "en"
             try:
                 duration = float(body.get("duration") or 0)
             except (TypeError, ValueError):
                 duration = 0.0
+            imdb_id = (body.get("imdb_id") or "").strip() or None
+            if imdb_id and not re.match(r"^tt\d{5,10}$", imdb_id):
+                imdb_id = None
             if not url:
                 return self._send(400, {"error": "url required"})
             # YouTube uses youtube-transcript-api directly (~2s); skip slow yt-dlp prefetch.
@@ -928,7 +1531,8 @@ class Handler(BaseHTTPRequestHandler):
                     found = None
                     dur = duration or float(meta.get("duration") or 0)
                     if dur > 300:
-                        found = providers.find(meta["title"], dur, target)
+                        found = providers.find(meta["title"], dur, target,
+                                               imdb_id=imdb_id)
                         if found and found.get("rejected"):
                             found = None
                     PREFETCH[key] = {"at": time.time(), "title": meta["title"],
@@ -940,15 +1544,25 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=warm, daemon=True).start()
             return self._send(200, {"ok": True, "started": True})
 
-        if parsed.path == "/api/config":
+        if path == "/api/config":
             cfg = captions.load_config()
             changed = []
+            removed = []
             for field in ("deepseek_api_key", "wyzie_api_key", "openrouter_api_key"):
                 value = (body.get(field) or "").strip()
                 if value:
                     cfg[field] = value
                     changed.append(field)
-            if changed:
+            for field in (body.get("clear") or []):
+                if not isinstance(field, str):
+                    continue
+                env_name = {"deepseek_api_key": "DEEPSEEK_API_KEY",
+                            "wyzie_api_key": "WYZIE_API_KEY",
+                            "openrouter_api_key": "OPENROUTER_API_KEY"}.get(field)
+                if env_name:
+                    cfg.pop(field, None)
+                    removed.append(field)
+            if changed or removed:
                 captions.save_config(cfg)
                 captions.load_env(force=True)
                 for env_name, cfg_name in (("DEEPSEEK_API_KEY", "deepseek_api_key"),
@@ -956,11 +1570,33 @@ class Handler(BaseHTTPRequestHandler):
                                            ("OPENROUTER_API_KEY", "openrouter_api_key")):
                     if cfg.get(cfg_name):
                         os.environ[env_name] = cfg[cfg_name]
+                for field in removed:  # re-remove after the env reload
+                    env_name = {"deepseek_api_key": "DEEPSEEK_API_KEY",
+                                "wyzie_api_key": "WYZIE_API_KEY",
+                                "openrouter_api_key": "OPENROUTER_API_KEY"}.get(field)
+                    if env_name:
+                        os.environ.pop(env_name, None)
             state = _setup_state()
             state["saved"] = changed
+            state["cleared"] = removed
             return self._send(200, state)
 
-        if parsed.path == "/api/jobs":
+        if path == "/api/providers/search":
+            raw = (body.get("title") or "").strip()
+            yr = body.get("year")
+            if yr is not None:
+                try:
+                    yr = int(yr)
+                except (TypeError, ValueError):
+                    yr = None
+            name, found_year = providers.clean_title(raw)
+            if yr is None:
+                yr = found_year
+            candidates = providers.search_wikidata(name, year=yr) if name else []
+            return self._send(200, {"query": raw, "cleaned_title": name,
+                                    "year": yr, "candidates": candidates})
+
+        if path == "/api/jobs":
             url = (body.get("url") or "").strip()
             if not url:
                 return self._send(400, {"error": "url required"})
@@ -975,15 +1611,18 @@ class Handler(BaseHTTPRequestHandler):
             title_hint = (body.get("title") or "").strip() or None
             cookies = bool(body.get("cookies")) and os.environ.get("ALLSUBS_YOUTUBE_COOKIES") == "1"
             force = bool(body.get("force"))
+            imdb_id = (body.get("imdb_id") or "").strip() or None
+            if imdb_id and not re.match(r"^tt\d{5,10}$", imdb_id):
+                imdb_id = None
             job, created = get_or_create(url, target, mode, limit, translator,
                                          float(duration_hint) if duration_hint else None,
                                          asr, skip_library, media_url, title_hint,
-                                         cookies, force)
+                                         cookies, force, imdb_id)
             log("%s job %s for %s (%s)" % ("created" if created else "reused",
                                            job.id, url[:80], target))
             return self._send(200, dict(job.snapshot(), created=created))
 
-        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/refine$", parsed.path)
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/refine$", path)
         if m:
             job = JOBS.get(m.group(1))
             if not job or not job.cues:
@@ -991,14 +1630,28 @@ class Handler(BaseHTTPRequestHandler):
             job.set(status="deep", stage="Reading the whole film", progress=0.9)
 
             def run():
-                _deep_pass(job)
+                lt = None
+                if job.translator == "local":
+                    try:
+                        from local_llm import LocalTranslator
+                        lt = LocalTranslator()
+                        lt.__enter__()
+                    except Exception as exc:
+                        job.set(status="error", stage="Failed", error=str(exc)[:300])
+                        job.to_disk()
+                        return
+                try:
+                    _deep_pass(job, lt=lt)
+                finally:
+                    if lt is not None:
+                        lt.__exit__(None, None, None)
                 job.set(status="done", stage="Captions ready", progress=1.0)
                 _cache(job)
 
             threading.Thread(target=run, daemon=True).start()
             return self._send(200, job.snapshot())
 
-        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/align$", parsed.path)
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/align$", path)
         if m:
             job = JOBS.get(m.group(1))
             if not job or not job.cues:
@@ -1007,36 +1660,105 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 audio = _job_audio(job)
                 total = job.duration or captions.duration_of(audio)
-                offset, matches, mad, langs = captions.align_by_content(
-                    audio, list(job.cues), total)
+                result = captions.align_by_content(audio, list(job.cues), total)
             except Exception as exc:
                 log("job %s: sync check failed: %s" % (job.id, exc))
                 return self._send(500, {"error": str(exc)[:300]})
+            offset = result.get("offset")
+            scale = result.get("scale", 1.0)
+            mad = result.get("mad")
+            matches = result.get("matches", 0)
+            windows_matched = result.get("windows_matched", 0)
+            langs = result.get("langs", [])
             applied = False
-            if (offset is not None and abs(offset) >= 0.4 and matches >= 8
-                    and (mad or 0) <= 1.2):
+            windows_needed = 1 if total < 120 else 2
+            if (offset is not None and matches >= 8
+                    and windows_matched >= windows_needed
+                    and (mad or 0) <= 1.2
+                    and (abs(offset) >= 0.4 or abs(scale - 1.0) >= 0.004)):
                 with job.lock:
+                    job._pre_align_cues = [(c["start"], c["end"]) for c in job.cues]
                     for c in job.cues:
-                        c["start"] = max(0.0, c["start"] + offset)
-                        c["end"] = max(0.0, c["end"] + offset)
+                        c["start"] = max(0.0, c["start"] * scale + offset)
+                        c["end"] = max(0.0, c["end"] * scale + offset)
                     job.version += 1
                 applied = True
-            job.set(align={"offset": offset, "matches": matches, "mad": mad,
-                           "langs": langs, "applied": applied})
+            can_undo = bool(job._pre_align_cues and applied)
+            job.set(align={"offset": offset, "scale": scale, "matches": matches,
+                           "windows_matched": windows_matched, "mad": mad,
+                           "langs": langs, "applied": applied, "can_undo": can_undo})
             job.to_disk()
             _cache(job)
-            log("job %s: sync check offset=%s matches=%d mad=%s applied=%s (%.0fs)" % (
-                job.id, offset, matches, mad, applied, time.time() - t0))
-            return self._send(200, {"ok": True, "offset": offset, "matches": matches,
+            log("job %s: sync check offset=%s scale=%s matches=%d mad=%s applied=%s (%.0fs)" % (
+                job.id, offset, scale, matches, mad, applied, time.time() - t0))
+            return self._send(200, {"ok": True, "offset": offset, "scale": scale,
+                                    "matches": matches,
+                                    "windows_matched": windows_matched,
                                     "mad": mad, "langs": langs, "applied": applied,
-                                    "version": job.version,
+                                    "can_undo": can_undo, "version": job.version,
                                     "secs": round(time.time() - t0, 1)})
 
-        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/cancel$", parsed.path)
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/align/undo$", path)
+        if m:
+            job = JOBS.get(m.group(1))
+            if not job:
+                return self._send(404, {"error": "no such job"})
+            with job.lock:
+                saved = list(job._pre_align_cues) if job._pre_align_cues else None
+            if not saved or len(saved) != len(job.cues):
+                return self._send(409, {"error": "nothing to undo"})
+            with job.lock:
+                for c, (s, e) in zip(job.cues, saved):
+                    c["start"] = s
+                    c["end"] = e
+                job._pre_align_cues = None
+                job.version += 1
+            job.set(align=dict(job.align or {}, undone=True))
+            job.to_disk()
+            _cache(job)
+            return self._send(200, {"ok": True, "restored": True,
+                                    "version": job.version})
+
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/import$", path)
+        if m:
+            job = JOBS.get(m.group(1))
+            if not job:
+                return self._send(404, {"error": "no such job"})
+            text = (body.get("text") or "").strip()
+            fmt = body.get("format") or "auto"
+            filename = (body.get("filename") or "").strip()
+            translate = bool(body.get("translate"))
+            if not text:
+                return self._send(400, {"error": "text required"})
+            cues = _parse_sub_text(text, fmt)
+            if not cues:
+                return self._send(400, {"error": "no valid subtitle cues found"})
+            cues = captions.split_display([dict(c) for c in cues])
+            if translate:
+                tmap = _translate_cues_for_job(job, cues, {"title": job.title})
+                for c in cues:
+                    c["dst"] = tmap.get(c["i"], c["src"])
+            else:
+                for c in cues:
+                    c["dst"] = c["src"]
+            with job.lock:
+                for n, c in enumerate(cues):
+                    c["i"] = n
+                job.cues = cues
+                job.version += 1
+            job.set(status="done", stage="Captions ready (imported)", progress=1.0,
+                    source="imported",
+                    track={"kind": "imported", "lang": job.target,
+                           "note": filename or "imported file"})
+            job.to_disk()
+            _cache(job)
+            return self._send(200, job.snapshot())
+
+        m = re.match(r"^/api/jobs/([a-zA-Z0-9]+)/cancel$", path)
         if m:
             job = JOBS.get(m.group(1))
             if job:
-                job.set(status="cancelled", stage="Cancelled")
+                job.cancel()
             return self._send(200, {"ok": True})
 
         return self._send(404, {"error": "not found"})
@@ -1045,9 +1767,9 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     load_existing_jobs()
     load_env_done = captions.load_env()  # noqa: F841
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    log("All Subs engine %s on http://127.0.0.1:%d — %d cached jobs" % (
-        VERSION, PORT, len(JOBS)))
+    server = AllSubsHTTPServer(("127.0.0.1", PORT), Handler)
+    log("All Subs engine %s on http://127.0.0.1:%d — %d cached jobs, token %s" % (
+        VERSION, PORT, len(JOBS), TOKEN_PATH))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

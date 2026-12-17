@@ -19,6 +19,7 @@ import captions
 
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = os.environ.get("ALLSUBS_CLOUD_MODEL", "google/gemini-2.5-flash")
+UA = "AllSubs/%s (cloud ASR)" % captions.VERSION
 
 SYSTEM = (
     "You transcribe and translate film audio into {lang} subtitles. "
@@ -113,6 +114,7 @@ def transcribe_chunk(path, language="en", target="en", timeout=300, retries=3):
         "Content-Type": "application/json",
         "Authorization": "Bearer " + key,
         "Connection": "keep-alive",
+        "User-Agent": UA,
     }
     data = None
     last = None
