@@ -168,7 +168,7 @@
     const m = Math.floor((total % 3600) / 60);
     const s = total % 60;
     if (h > 0) return h + ':' + pad2(m) + ':' + pad2(s);
-    return pad2(m) + ':' + pad2(s);
+    return m + ':' + pad2(s);
   }
 
   function stamp(sec, sep) {
@@ -246,22 +246,6 @@
     toVtt: toVtt,
     toSrt: toSrt
   };
-
-  // Node.js unit tests import overlay.js directly without a DOM.
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {
-      _helpers: _helpers,
-      findActiveCues: findActiveCues,
-      parseSrt: parseSrt,
-      parseVtt: parseVtt,
-      formatTime: formatTime,
-      toVtt: toVtt,
-      toSrt: toSrt
-    };
-  }
-
-  if (typeof window === 'undefined') return;
-  if (window.__allSubsOverlay) return;
 
   // ------------------------------------------------------------ DOM overlay
 
@@ -629,6 +613,14 @@
       }
     };
   }
+
+  // Node.js unit tests import overlay.js directly without a DOM.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { mount: mount, _helpers: _helpers };
+  }
+
+  if (typeof window === 'undefined') return;
+  if (window.__allSubsOverlay) return;
 
   window.__allSubsOverlay = true;
   window.AllSubsOverlay = { mount: mount, _helpers: _helpers };
