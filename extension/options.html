@@ -2,108 +2,360 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>All Subs — Settings</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #0b0d10; color: #e8ecf2;
-         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  .wrap { max-width: 620px; margin: 36px auto; padding: 0 24px 60px; }
-  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .01em; }
-  .sub { color: #8b94a3; font-size: 13px; margin-bottom: 28px; }
-  section { border: 1px solid #ffffff14; border-radius: 12px; padding: 18px; margin-bottom: 16px;
-            background: #0f1217; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #8b94a3;
-       margin: 0 0 14px; font-weight: 600; }
-  label { display: block; font-size: 12px; color: #9aa4b2; margin: 10px 0 4px; }
-  input[type=text], input[type=password], select {
-    width: 100%; box-sizing: border-box; background: #151a21; color: #e8ecf2;
-    border: 1px solid #ffffff1a; border-radius: 8px; padding: 9px 10px; font: 13px inherit;
-    outline: none;
+  :root { color-scheme: dark; accent-color: #43d98b; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b0d10; color: #e8ecf2;
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
-  input:focus, select:focus { border-color: #43d98b66; }
+  .wrap { max-width: 760px; margin: 32px auto; padding: 0 24px 72px; }
+  .top { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: .01em; }
+  .ver { color: #8b94a3; font-size: 12px; }
+  .sub { color: #8b94a3; font-size: 13px; margin-bottom: 24px; }
+  section {
+    border: 1px solid #ffffff14; border-radius: 12px; padding: 18px; margin-bottom: 16px;
+    background: #0f1217;
+  }
+  h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: #8b94a3;
+    margin: 0 0 14px; font-weight: 600;
+  }
+  label.field { display: block; font-size: 12px; color: #9aa4b2; margin: 12px 0 5px; }
+  label.field:first-of-type { margin-top: 0; }
+  input[type=text], input[type=password], select {
+    width: 100%; background: #151a21; color: #e8ecf2; border: 1px solid #ffffff1a;
+    border-radius: 8px; padding: 9px 10px; font: 13px inherit; outline: none;
+  }
+  input:focus, select:focus {
+    border-color: rgba(67,217,139,.65);
+    box-shadow: 0 0 0 3px rgba(67,217,139,.15);
+  }
+  input[type=range] { accent-color: #43d98b; width: 100%; }
+  input[type=checkbox] { accent-color: #43d98b; width: 16px; height: 16px; }
   .row { display: flex; gap: 10px; align-items: center; }
-  .row > * { flex: 1; }
-  button { background: #e8ecf2; color: #0b0d10; border: 0; border-radius: 8px;
-           padding: 9px 14px; font: 600 13px inherit; cursor: pointer; }
-  button.ghost { background: #171b21; color: #cbd3df; border: 1px solid #ffffff14; }
+  .row > .grow { flex: 1; min-width: 0; }
+  .row > button { flex: none; }
+  button {
+    background: #e8ecf2; color: #0b0d10; border: 0; border-radius: 8px; padding: 9px 13px;
+    font: 600 13px inherit; cursor: pointer;
+  }
   button:hover { filter: brightness(1.05); }
-  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 8px; }
-  .check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: #cbd3df; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7280; flex: none; }
-  .dot.ok { background: #43d98b; }
-  .dot.err { background: #f87171; }
+  button.ghost { background: #171b21; color: #cbd3df; border: 1px solid #ffffff14; }
+  button.ghost:hover { background: #1f242c; filter: none; }
+  button.tiny {
+    background: none; border: 0; color: #8b94a3; font: 600 11px inherit; padding: 2px 4px;
+    cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+  }
+  button.tiny:hover { color: #fca5a5; filter: none; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid #43d98b; outline-offset: 2px;
+  }
+  button:disabled { opacity: .5; cursor: default; }
   .hint { color: #6b7280; font-size: 12px; margin-top: 8px; }
-  .status { margin-top: 12px; font-size: 12px; color: #9aa4b2; min-height: 16px; }
+  .hint.block { display: block; margin-top: 3px; }
+  code {
+    background: #171b21; padding: 1px 5px; border-radius: 4px; color: #cbd3df;
+    font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .status { margin-top: 12px; font-size: 12.5px; color: #9aa4b2; min-height: 18px; }
   .status.err { color: #fca5a5; }
   .status.ok { color: #9df0c0; }
-  code { background: #171b21; padding: 1px 5px; border-radius: 4px; color: #cbd3df; }
+  .status.warn { color: #fcd34d; }
+  .caps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+  .cap {
+    border: 1px solid #ffffff12; border-radius: 9px; background: #0b0e13; padding: 9px 10px;
+    display: flex; align-items: flex-start; gap: 8px; min-height: 58px;
+  }
+  .cap .pill { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 5px; background: #6b7280; }
+  .pill.ok { background: #43d98b; box-shadow: 0 0 7px rgba(67,217,139,.45); }
+  .pill.warn { background: #fbbf24; }
+  .pill.err { background: #f87171; }
+  .pill.muted { background: #6b7280; }
+  .cap-body { min-width: 0; flex: 1; }
+  .cap-label { font-size: 12px; font-weight: 600; color: #e8ecf2; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cap-state { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: #8b94a3; font-weight: 600; }
+  .cap-state.ok { color: #9df0c0; }
+  .cap-state.warn { color: #fcd34d; }
+  .cap-state.err { color: #fca5a5; }
+  .cap-fix { font-size: 11.5px; color: #6b7280; margin-top: 2px; }
+  .cap-fix:empty { display: none; }
+  .key-row { display: flex; gap: 8px; align-items: center; }
+  .key-row input { flex: 1; }
+  .clear-btn[hidden] { display: none; }
+  .checkline { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; color: #cbd3df; cursor: pointer; margin: 8px 0; }
+  .checkline input { margin-top: 3px; flex: none; }
+  .consent {
+    border: 1px solid rgba(67,217,139,.25); background: rgba(67,217,139,.04);
+    border-radius: 9px; padding: 10px 12px; margin: 4px 0 8px;
+  }
+  .consent strong { color: #e8ecf2; }
+  .range-row { display: flex; align-items: center; gap: 10px; }
+  .range-row input[type=range] { flex: 1; }
+  .range-val {
+    font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #cbd3df;
+    width: 48px; text-align: right; flex: none;
+  }
+  .preview-frame {
+    position: relative; margin-top: 14px; height: 250px; border-radius: 10px;
+    overflow: hidden; border: 1px solid #ffffff14;
+    background: linear-gradient(180deg, #16202c 0%, #203447 38%, #3a2a2a 62%, #0b0d10 100%);
+  }
+  .preview-frame::before {
+    content: ''; position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(ellipse at 50% 34%, rgba(255,214,150,.18), transparent 55%),
+      linear-gradient(180deg, transparent 55%, rgba(0,0,0,.55) 100%);
+  }
+  .preview-tag {
+    position: absolute; top: 10px; left: 12px; z-index: 1;
+    font: 600 9px -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: .14em; text-transform: uppercase; color: rgba(255,255,255,.55);
+  }
+  .pv-wrap {
+    position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
+  }
+  .pv-stack {
+    width: min(92%, 1100px); margin-bottom: 7.5%; text-align: center;
+    display: flex; flex-direction: column; align-items: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  .pv-cue { display: flex; flex-direction: column; align-items: center; gap: .25em; width: 100%; }
+  .pv-src, .pv-dst {
+    display: inline-block; max-width: 100%; line-height: 1.3; letter-spacing: .01em;
+    white-space: pre-wrap; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+    color: #fff;
+  }
+  .pv-dst { font-size: var(--pv-font, 20px); font-weight: 500; }
+  .pv-src { font-size: var(--pv-src-font, 14px); }
+  .pv-pill .pv-src, .pv-pill .pv-dst {
+    padding: .18em .5em; border-radius: .35em; background: rgba(8,10,14,.74); color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,.9);
+  }
+  .pv-pill .pv-src { color: #ffd479; background: rgba(8,10,14,.58); }
+  .pv-outline .pv-src, .pv-outline .pv-dst {
+    padding: .06em .18em; background: transparent; border-radius: 0;
+    text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000,
+                 0 2px 5px rgba(0,0,0,.95), 0 0 12px rgba(0,0,0,.8);
+  }
+  .pv-outline .pv-dst { font-weight: 600; }
+  .pv-outline .pv-src { color: #ffe08a; font-weight: 500; }
+  .pv-box .pv-src, .pv-box .pv-dst {
+    padding: .18em .55em; border-radius: .16em; background: rgba(0,0,0,.92);
+    color: #fff; text-shadow: none;
+  }
+  .pv-box .pv-dst { font-weight: 600; }
+  .pv-box .pv-src { color: #ffe08a; font-weight: 600; }
+  .pv-below .pv-cue { flex-direction: column-reverse; }
+  .pv-src[hidden] { display: none; }
+  .actions { display: flex; gap: 10px; max-width: 360px; margin-top: 8px; }
+  .actions button { flex: 1; }
+  .error-actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .error-actions[hidden] { display: none; }
+  .error-actions button { padding: 6px 10px; font-size: 12px; }
+  @media (max-width: 560px) {
+    .caps { grid-template-columns: 1fr; }
+    .wrap { padding: 0 14px 56px; margin-top: 20px; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>All Subs</h1>
-  <div class="sub">Local engine settings. Keys stay on this Mac — stored in <code>~/.allsubs/config.json</code>.</div>
+  <div class="top">
+    <h1>All Subs</h1>
+    <span class="ver">Settings · v0.5.0</span>
+  </div>
+  <div class="sub">Local engine settings, pairing, keys, privacy, and subtitle appearance. Keys stay on this Mac — stored in <code>~/.allsubs/config.json</code> with <code>0600</code> permissions.</div>
 
-  <section>
-    <h2>Engine</h2>
-    <label>Backend URL</label>
+  <section aria-labelledby="engine-h">
+    <h2 id="engine-h">Engine &amp; Pairing</h2>
+    <label class="field" for="backend">Backend URL (loopback only)</label>
     <div class="row">
-      <input type="text" id="backend" placeholder="http://127.0.0.1:8765">
-      <button class="ghost" id="test">Test</button>
+      <input class="grow" type="text" id="backend" placeholder="http://127.0.0.1:8765" autocomplete="off" spellcheck="false">
+      <button class="ghost" id="test" type="button">Test Connection</button>
     </div>
-    <div class="checks" id="checks">
-      <div class="check"><span class="dot" data-k="engine"></span> engine reachable</div>
-      <div class="check"><span class="dot" data-k="whisper"></span> whisper installed</div>
-      <div class="check"><span class="dot" data-k="model"></span> speech model</div>
-      <div class="check"><span class="dot" data-k="ytdlp"></span> yt-dlp</div>
-      <div class="check"><span class="dot" data-k="deepseek_key"></span> translation key</div>
-      <div class="check"><span class="dot" data-k="wyzie_key"></span> subtitle library key</div>
-      <div class="check"><span class="dot" data-k="cloud_key"></span> cloud captioning key</div>
+    <label class="field" for="token">Pairing Token</label>
+    <div class="row">
+      <input class="grow" type="password" id="token" placeholder="Paste pairing token from /pair" autocomplete="off" spellcheck="false">
+      <button class="ghost" id="openPair" type="button">Open Pairing Page</button>
     </div>
-    <div class="status" id="status"></div>
+    <div class="hint">The token is stored only in this extension and sent as <code>Authorization: Bearer …</code> to the loopback engine. Find it on the pairing page.</div>
+
+    <div class="caps" id="caps" aria-label="Capability matrix">
+      <div class="cap">
+        <span class="pill dot muted" data-k="engine"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Engine reachable</span><span class="cap-state" data-state="engine">Unknown</span></div>
+          <div class="cap-fix" data-fix="engine"></div>
+        </div>
+      </div>
+      <div class="cap">
+        <span class="pill dot muted" data-k="pairing"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Pairing auth</span><span class="cap-state" data-state="pairing">Unknown</span></div>
+          <div class="cap-fix" data-fix="pairing"></div>
+        </div>
+      </div>
+      <div class="cap">
+        <span class="pill dot muted" data-k="subtitles"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Existing subtitles (YouTube + Library)</span><span class="cap-state" data-state="subtitles">Unknown</span></div>
+          <div class="cap-fix" data-fix="subtitles"></div>
+        </div>
+      </div>
+      <div class="cap">
+        <span class="pill dot muted" data-k="local"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Local Whisper + Model</span><span class="cap-state" data-state="local">Unknown</span></div>
+          <div class="cap-fix" data-fix="local"></div>
+        </div>
+      </div>
+      <div class="cap">
+        <span class="pill dot muted" data-k="translation"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Translation key</span><span class="cap-state" data-state="translation">Unknown</span></div>
+          <div class="cap-fix" data-fix="translation"></div>
+        </div>
+      </div>
+      <div class="cap">
+        <span class="pill dot muted" data-k="cloud"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Cloud key</span><span class="cap-state" data-state="cloud">Unknown</span></div>
+          <div class="cap-fix" data-fix="cloud"></div>
+        </div>
+      </div>
+      <div class="cap">
+        <span class="pill dot muted" data-k="offline"></span>
+        <div class="cap-body">
+          <div class="cap-label"><span>Offline LLM</span><span class="cap-state" data-state="offline">Unknown</span></div>
+          <div class="cap-fix" data-fix="offline"></div>
+        </div>
+      </div>
+    </div>
+    <div class="status" id="status" role="status" aria-live="polite">Not checked yet.</div>
   </section>
 
-  <section>
-    <h2>Keys</h2>
-    <label for="deepseek">DeepSeek API key — required for local ASR translation</label>
-    <input type="password" id="deepseek" placeholder="sk-… (leave blank to keep current)">
-    <label for="wyzie">Wyzie key — optional, enables existing-subtitle lookup</label>
-    <input type="password" id="wyzie" placeholder="wyzie-… (leave blank to keep current)">
-    <label for="openrouter">OpenRouter API key — optional, enables fast Cloud mode</label>
-    <input type="password" id="openrouter" placeholder="sk-or-… (leave blank to keep current)">
+  <section aria-labelledby="keys-h">
+    <h2 id="keys-h">API Keys</h2>
+    <label class="field" for="deepseek">DeepSeek API key — required for local ASR translation</label>
+    <div class="key-row">
+      <input type="password" id="deepseek" placeholder="sk-… (leave blank to keep current)" autocomplete="off" spellcheck="false">
+      <button class="tiny clear-btn" id="clearDeepseek" data-clear="deepseek_api_key" type="button" hidden>Clear</button>
+    </div>
+    <label class="field" for="wyzie">Wyzie key — optional, enables existing-subtitle lookup</label>
+    <div class="key-row">
+      <input type="password" id="wyzie" placeholder="wyzie-… (leave blank to keep current)" autocomplete="off" spellcheck="false">
+      <button class="tiny clear-btn" id="clearWyzie" data-clear="wyzie_api_key" type="button" hidden>Clear</button>
+    </div>
+    <label class="field" for="openrouter">OpenRouter API key — optional, enables fast Cloud mode</label>
+    <div class="key-row">
+      <input type="password" id="openrouter" placeholder="sk-or-… (leave blank to keep current)" autocomplete="off" spellcheck="false">
+      <button class="tiny clear-btn" id="clearOpenrouter" data-clear="openrouter_api_key" type="button" hidden>Clear</button>
+    </div>
     <div class="hint">Get a free Wyzie key at store.wyzie.io/redeem — 1,000 lookups/day.</div>
-    <div class="hint">Fast cloud captioning uses OpenRouter (Gemini Flash) and needs credit:
-      roughly $0.30 per feature film. Audio leaves this Mac only when Cloud mode is chosen;
-      a failed call falls back to local whisper.</div>
-    <div class="hint">Keys are stored locally with <code>0600</code> permissions in <code>~/.allsubs/config.json</code>.</div>
+    <div class="hint">Fast cloud captioning uses OpenRouter (Gemini Flash) and needs credit: roughly $0.30 per feature film. Audio leaves this Mac only when Cloud mode is chosen and authorized below; a failed cloud call falls back to local whisper.</div>
+    <div class="hint">Keys are never echoed back by the engine and are stored locally with <code>0600</code> permissions in <code>~/.allsubs/config.json</code>.</div>
   </section>
 
-  <section>
-    <h2>Defaults</h2>
-    <label>Captions in</label>
+  <section aria-labelledby="privacy-h">
+    <h2 id="privacy-h">Privacy &amp; Cloud Consent</h2>
+    <label class="checkline consent" for="cloudAuthorized">
+      <input type="checkbox" id="cloudAuthorized">
+      <span>
+        <strong>Authorize Cloud audio mode (audio chunks sent to OpenRouter, ~$0.30/film)</strong>
+        <span class="hint block">Off by default. The extension proxy and panel refuse Cloud jobs until this is checked, so a website cannot trigger paid cloud audio on its own.</span>
+      </span>
+    </label>
+    <div class="hint"><strong>This Mac (local):</strong> audio stays on this Mac. Cue text is sent to DeepSeek for translation unless offline translation is on.</div>
+    <div class="hint"><strong>Cloud mode:</strong> ~60-second audio chunks and subtitle text are sent to OpenRouter. Requires an OpenRouter key and this consent.</div>
+    <div class="hint"><strong>Existing subtitles:</strong> retrieval sends only title/IMDb metadata to Wikidata and Wyzie — never audio.</div>
+  </section>
+
+  <section aria-labelledby="appearance-h">
+    <h2 id="appearance-h">Subtitle Appearance &amp; Live Preview</h2>
+    <label class="field" for="target">Captions in</label>
     <select id="target">
       <option value="en">English</option>
-      <option value="zh">Chinese</option>
+      <option value="zh">Chinese (Simplified)</option>
       <option value="ko">Korean</option>
       <option value="ja">Japanese</option>
       <option value="es">Spanish</option>
       <option value="fr">French</option>
       <option value="de">German</option>
       <option value="pt">Portuguese</option>
+      <option value="ru">Russian</option>
+      <option value="ar">Arabic</option>
+      <option value="hi">Hindi</option>
+      <option value="id">Indonesian</option>
     </select>
-    <div class="checks">
-      <label class="check"><input type="checkbox" id="bilingual"> Bilingual subtitles</label>
-      <label class="check"><input type="checkbox" id="deep"> Deep read by default</label>
-      <label class="check"><input type="checkbox" id="local"> Translate offline (16 GB+)</label>
-      <label class="check"><input type="checkbox" id="cloud"> Fast cloud captioning — audio leaves this Mac</label>
+
+    <label class="field" for="fontScale">Font scale</label>
+    <div class="range-row">
+      <input type="range" id="fontScale" min="75" max="150" step="5" value="100">
+      <span class="range-val" id="fontVal">100%</span>
+    </div>
+
+    <label class="field" for="bottomPct">Vertical margin</label>
+    <div class="range-row">
+      <input type="range" id="bottomPct" min="3" max="25" step="0.5" value="7.5">
+      <span class="range-val" id="marginVal">7.5%</span>
+    </div>
+
+    <label class="field" for="bgStyle">Background style</label>
+    <select id="bgStyle">
+      <option value="pill">Frosted pill</option>
+      <option value="outline">Cinema outline</option>
+      <option value="box">High-contrast box</option>
+    </select>
+
+    <label class="checkline" for="bilingual">
+      <input type="checkbox" id="bilingual" checked>
+      <span>Bilingual subtitles (source line + translation)</span>
+    </label>
+
+    <label class="field" for="bilingualPos">Bilingual line order</label>
+    <select id="bilingualPos">
+      <option value="above">Source above translation</option>
+      <option value="below">Translation above source</option>
+    </select>
+
+    <div class="preview-frame" id="previewFrame" aria-label="Live subtitle appearance preview">
+      <span class="preview-tag">Live preview</span>
+      <div class="pv-wrap">
+        <div class="pv-stack pv-pill pv-above" id="previewStack">
+          <div class="pv-cue">
+            <div class="pv-src" id="previewSrc">你说得对，但我们没有时间了。</div>
+            <div class="pv-dst" id="previewDst">You're right, but we don't have time.</div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
-  <div class="row" style="max-width: 320px">
-    <button id="save">Save settings</button>
-    <button class="ghost" id="close">Close</button>
+  <section aria-labelledby="defaults-h">
+    <h2 id="defaults-h">Playback Defaults</h2>
+    <label class="checkline" for="deep">
+      <input type="checkbox" id="deep">
+      <span>Deep read by default (the model reads the whole film first)</span>
+    </label>
+    <label class="checkline" for="local">
+      <input type="checkbox" id="local">
+      <span>Translate offline on this Mac (4B model, slower; needs 16 GB+)</span>
+    </label>
+  </section>
+
+  <div class="actions">
+    <button id="save" type="button">Save settings</button>
+    <button class="ghost" id="close" type="button">Close</button>
   </div>
-  <div class="status" id="saved"></div>
+  <div class="status" id="saved" role="status" aria-live="polite"></div>
+  <div class="error-actions" id="errorActions" hidden>
+    <button class="ghost" id="retry" type="button">Retry</button>
+    <button class="ghost" id="pairAction" type="button">Open Pairing Page</button>
+  </div>
 </div>
 <script src="options.js"></script>
 </body>
