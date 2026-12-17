@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 import wave
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 HOME = os.path.expanduser("~")
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -133,13 +133,93 @@ def load_env(force=False):
                 os.environ[env_name] = cfg[cfg_name]
 
 
-def run(cmd, timeout=1800, cwd=None):
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True, timeout=timeout, cwd=cwd)
-    if proc.returncode != 0:
+class CancelledError(RuntimeError):
+    """Raised when a job's cancel_event fires during a subprocess call."""
+
+
+def run(cmd, timeout=1800, cwd=None, cancel_event=None, proc_hook=None):
+    """Run a subprocess, optionally cancellable via cancel_event.
+
+    Without cancel_event/proc_hook this is a plain blocking run (same contract as
+    before). With them, stdout/stderr are drained on helper threads while a 0.2s
+    poll loop watches the event; a set event terminates then kills the process and
+    raises CancelledError.
+    """
+    if cancel_event is None and proc_hook is None:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, timeout=timeout, cwd=cwd)
+        if proc.returncode != 0:
+            raise RuntimeError("%s failed (%s): %s" % (
+                os.path.basename(cmd[0]), proc.returncode, (proc.stderr or "")[-800:]))
+        return proc
+    if cancel_event is not None and cancel_event.is_set():
+        raise CancelledError("cancelled before start")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, cwd=cwd)
+    if proc_hook is not None:
+        try:
+            proc_hook(proc)
+        except Exception:
+            pass
+    chunks = {"out": [], "err": []}
+
+    def _drain(stream, name):
+        try:
+            for line in stream:
+                chunks[name].append(line)
+        except Exception:
+            pass
+
+    readers = [threading.Thread(target=_drain, args=(proc.stdout, "out"), daemon=True),
+               threading.Thread(target=_drain, args=(proc.stderr, "err"), daemon=True)]
+    for th in readers:
+        th.start()
+    deadline = time.monotonic() + timeout
+    try:
+        while proc.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                _terminate(proc)
+                raise CancelledError("cancelled")
+            if time.monotonic() >= deadline:
+                _terminate(proc)
+                raise RuntimeError("%s timed out after %ss" % (
+                    os.path.basename(cmd[0]), timeout))
+            time.sleep(0.2)
+    except BaseException:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    for th in readers:
+        th.join(timeout=10)
+    result = subprocess.CompletedProcess(cmd, proc.returncode,
+                                         "".join(chunks["out"]), "".join(chunks["err"]))
+    if result.returncode != 0:
         raise RuntimeError("%s failed (%s): %s" % (
-            os.path.basename(cmd[0]), proc.returncode, (proc.stderr or "")[-800:]))
-    return proc
+            os.path.basename(cmd[0]), result.returncode, (result.stderr or "")[-800:]))
+    return result
+
+
+def _terminate(proc):
+    """Terminate, then kill, a subprocess, waiting briefly between stages."""
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+    except Exception:
+        pass
 
 
 def url_key(url, target):
@@ -169,13 +249,65 @@ def save_cache(key, data):
     os.replace(tmp, p)
 
 
+def cache_size_mb():
+    """Total size of cached media files, in MB."""
+    media = os.path.join(CACHE_DIR, "media")
+    total = 0
+    if os.path.isdir(media):
+        for name in os.listdir(media):
+            try:
+                total += os.path.getsize(os.path.join(media, name))
+            except OSError:
+                pass
+    return round(total / (1024.0 * 1024.0), 1)
+
+
+def evict_media_cache(max_mb=None):
+    """LRU-evict cached media (oldest mtime first) down to max_mb.
+
+    `max_mb` defaults to ALLSUBS_MAX_CACHE_MB (2048). Returns the new size in MB.
+    """
+    media = os.path.join(CACHE_DIR, "media")
+    if not os.path.isdir(media):
+        return 0.0
+    try:
+        limit = float(max_mb if max_mb is not None
+                      else os.environ.get("ALLSUBS_MAX_CACHE_MB", "2048"))
+    except (TypeError, ValueError):
+        limit = 2048.0
+    files = []
+    total = 0
+    for name in os.listdir(media):
+        path = os.path.join(media, name)
+        try:
+            size = os.path.getsize(path)
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        files.append((mtime, size, path))
+        total += size
+    files.sort()
+    budget = limit * 1024.0 * 1024.0
+    for _mtime, size, path in files:
+        if total <= budget:
+            break
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        total -= size
+    return round(total / (1024.0 * 1024.0), 1)
+
+
 # ---------------------------------------------------------------- probe
 
 def probe(url, cookies=False):
-    """Metadata + subtitle inventory without downloading media."""
+    """Metadata + subtitle inventory without downloading media.
+
+    `cookies` is accepted for backward compatibility but intentionally ignored:
+    the engine never scrapes the browser keychain.
+    """
     cmd = [YTDLP, "-J", "--no-warnings", "--no-playlist"]
-    if cookies:
-        cmd += ["--cookies-from-browser", "chrome"]
     proc = run(cmd + [url], timeout=300)
     info = json.loads(proc.stdout)
     return {
@@ -221,14 +353,18 @@ def _yt_clients(url):
     return [[]]
 
 
-def download_audio_range(url, workdir, seconds=120, timeout=300, cookies=False):
-    """Fetch only the opening seconds (yt-dlp sections), for first-caption latency."""
+def download_audio_range(url, workdir, seconds=120, timeout=300, cookies=False,
+                         cancel_event=None, proc_hook=None):
+    """Fetch only the opening seconds (yt-dlp sections), for first-caption latency.
+
+    `cookies` is accepted for backward compatibility but intentionally ignored.
+    """
     out = os.path.join(workdir, "prefix.%(ext)s")
     base = [YTDLP, "--no-warnings", "--no-playlist", "-f", "bestaudio/best"]
-    if cookies:
-        base += ["--cookies-from-browser", "chrome"]
     last = None
     for extra in _yt_clients(url):
+        if cancel_event is not None and cancel_event.is_set():
+            raise CancelledError("cancelled")
         for name in os.listdir(workdir):
             if name.startswith("prefix."):
                 try:
@@ -237,7 +373,10 @@ def download_audio_range(url, workdir, seconds=120, timeout=300, cookies=False):
                     pass
         try:
             run(base + extra + ["--download-sections", "*0-%d" % int(seconds),
-                                "-o", out, url], timeout=timeout)
+                                "-o", out, url], timeout=timeout,
+                cancel_event=cancel_event, proc_hook=proc_hook)
+        except CancelledError:
+            raise
         except Exception as exc:
             last = exc
             continue
@@ -289,7 +428,8 @@ def youtube_cues(url, target="en"):
     return {"cues": cues, "lang": lang}
 
 
-def download_audio(url, workdir, key=None, cookies=False):
+def download_audio(url, workdir, key=None, cookies=False, cancel_event=None, proc_hook=None):
+    """Download audio-only media; `cookies` kept for compat but ignored (no keychain)."""
     media_cache = os.path.join(CACHE_DIR, "media")
     os.makedirs(media_cache, exist_ok=True)
     if key:
@@ -299,10 +439,10 @@ def download_audio(url, workdir, key=None, cookies=False):
                 return cached
     out = os.path.join(workdir, "audio.%(ext)s")
     base = [YTDLP, "--no-warnings", "--no-playlist", "-f", "bestaudio/best"]
-    if cookies:
-        base += ["--cookies-from-browser", "chrome"]
     last = None
     for extra in _yt_clients(url):
+        if cancel_event is not None and cancel_event.is_set():
+            raise CancelledError("cancelled")
         for name in list(os.listdir(workdir)):
             if name.startswith("audio."):
                 try:
@@ -310,7 +450,10 @@ def download_audio(url, workdir, key=None, cookies=False):
                 except OSError:
                     pass
         try:
-            run(base + extra + ["-o", out, url], timeout=3600)
+            run(base + extra + ["-o", out, url], timeout=3600,
+                cancel_event=cancel_event, proc_hook=proc_hook)
+        except CancelledError:
+            raise
         except Exception as exc:
             last = exc
             continue
@@ -320,6 +463,7 @@ def download_audio(url, workdir, key=None, cookies=False):
                 if key:
                     shutil.copyfile(path, os.path.join(media_cache,
                                                        key + os.path.splitext(name)[1]))
+                    evict_media_cache()
                 return path
         last = RuntimeError("audio download produced no file")
     raise last or RuntimeError("audio download failed")
@@ -360,12 +504,12 @@ def plan_chunks(total, chunk_seconds=CHUNK_SECONDS, limit=None, schedule=None,
     return plan
 
 
-def cut_chunk(src, workdir, idx, start, length):
+def cut_chunk(src, workdir, idx, start, length, cancel_event=None, proc_hook=None):
     """Extract one 16 kHz mono PCM chunk via fast input seeking."""
     path = os.path.join(workdir, "chunk_%03d.wav" % idx)
     run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(length),
          "-i", src, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", path],
-        timeout=600)
+        timeout=600, cancel_event=cancel_event, proc_hook=proc_hook)
     return path
 
 
@@ -381,12 +525,34 @@ def split_wav(wav, workdir, chunk_seconds=CHUNK_SECONDS, limit=None, schedule=No
 
 # ---------------------------------------------------------------- ASR
 
-TIME_RE = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)")
+TIME_RE = re.compile(r"(?:(\d+):)?(\d+):(\d+)[,.](\d+)")
 
 
 def _secs(s):
-    h, m, sec, ms = TIME_RE.match(s).groups()
-    return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms.ljust(3, "0")[:3]) / 1000.0
+    """'H:MM:SS,mmm' or 'MM:SS.mmm' -> seconds (float). Raises ValueError on junk."""
+    m = TIME_RE.match((s or "").strip())
+    if not m:
+        raise ValueError("bad timestamp: %r" % (s,))
+    h, mm, ss, ms = m.groups()
+    return (int(h or 0) * 3600 + int(mm) * 60 + int(ss)
+            + int(ms.ljust(3, "0")[:3]) / 1000.0)
+
+
+def _strip_vtt_meta_blocks(text):
+    """Drop NOTE/STYLE/REGION blocks (each runs until the next blank line)."""
+    out = []
+    skip = False
+    for line in text.splitlines():
+        s = line.strip()
+        if re.match(r"^(?:NOTE|STYLE|REGION)\b", s):
+            skip = True
+            continue
+        if skip:
+            if not s:
+                skip = False
+            continue
+        out.append(line)
+    return "\n".join(out)
 
 
 def parse_srt(text):
@@ -401,9 +567,11 @@ def parse_srt(text):
         if idx >= len(lines) or "-->" not in lines[idx]:
             continue
         a, b = lines[idx].split("-->")
+        # VTT cue settings ("align:start position:50%") follow the end timestamp.
+        b = re.split(r"\s+", b.strip(), 1)[0]
         try:
-            start, end = _secs(a.strip()), _secs(b.strip())
-        except AttributeError:
+            start, end = _secs(a.strip()), _secs(b)
+        except (AttributeError, ValueError):
             continue
         body = " ".join(l.strip() for l in lines[idx + 1:]).strip()
         body = re.sub(r"<[^>]+>", "", body)
@@ -414,22 +582,49 @@ def parse_srt(text):
 
 
 def parse_vtt(text):
+    """Parse WebVTT: BOM, header line, NOTE/STYLE blocks, cue settings and
+    MM:SS.mmm (2-part) timestamps are all handled."""
+    text = (text or "").lstrip("\ufeff")
     text = re.sub(r"^WEBVTT.*?$", "", text, count=1, flags=re.M)
+    text = _strip_vtt_meta_blocks(text)
     return parse_srt(text)
 
 
-def vtt_timestamp(t):
+def _ts_parts(t):
+    """(hours, minutes, seconds, ms) from seconds; rounding carry is handled
+    because the total milliseconds are rounded before any division."""
     ms = int(round(t * 1000))
-    h, ms = divmod(ms, 3600000)
-    m, ms = divmod(ms, 60000)
-    s, ms = divmod(ms, 1000)
+    total_s, ms = divmod(ms, 1000)
+    if ms == 1000:  # guard: impossible after divmod, but keep the carry explicit
+        total_s += 1
+        ms = 0
+    h, rem = divmod(total_s, 3600)
+    m, s = divmod(rem, 60)
+    return h, m, s, ms
+
+
+def srt_timestamp(t):
+    h, m, s, ms = _ts_parts(t)
+    return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
+
+
+def vtt_timestamp(t):
+    h, m, s, ms = _ts_parts(t)
     return "%02d:%02d:%02d.%03d" % (h, m, s, ms)
 
 
-def to_vtt(cues):
+def _export_text(c, bilingual):
+    src = (c.get("src") or "").strip()
+    dst = (c.get("dst") or "").strip()
+    if bilingual and src and dst and src != dst:
+        return src + "\n" + dst
+    return dst or src
+
+
+def to_vtt(cues, bilingual=False):
     lines = ["WEBVTT", ""]
     for c in cues:
-        text = (c.get("dst") or "").strip() or (c.get("src") or "").strip()
+        text = _export_text(c, bilingual)
         if not text:
             continue
         lines.append("%s --> %s" % (vtt_timestamp(c["start"]), vtt_timestamp(c["end"])))
@@ -438,12 +633,33 @@ def to_vtt(cues):
     return "\n".join(lines)
 
 
-def silence_intervals(wav, noise_db=-45, min_dur=4.0):
+def to_srt(cues, bilingual=False):
+    lines = []
+    seq = 0
+    for c in cues:
+        text = _export_text(c, bilingual)
+        if not text:
+            continue
+        seq += 1
+        lines.append(str(seq))
+        lines.append("%s --> %s" % (srt_timestamp(c["start"]), srt_timestamp(c["end"])))
+        lines.append(text)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def silence_intervals(wav, noise_db=-45, min_dur=4.0, cancel_event=None, proc_hook=None):
     """Intervals of near-silence; used to reject ASR hallucinations over quiet audio."""
-    proc = subprocess.run(
-        [FFMPEG, "-hide_banner", "-i", wav, "-af",
-         "silencedetect=noise=%ddB:d=%s" % (noise_db, min_dur), "-f", "null", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=900)
+    try:
+        proc = run([FFMPEG, "-hide_banner", "-i", wav, "-af",
+                    "silencedetect=noise=%ddB:d=%s" % (noise_db, min_dur),
+                    "-f", "null", "-"],
+                   timeout=900, cancel_event=cancel_event, proc_hook=proc_hook)
+    except CancelledError:
+        raise
+    except RuntimeError:
+        # A failed silence probe is not fatal: treat as "no known silences".
+        return []
     spans = []
     start = None
     for line in proc.stderr.splitlines():
@@ -537,7 +753,7 @@ def filter_segments(segs, silences, lang=None):
     return out
 
 
-def detect_language(wav, total, window_span=None):
+def detect_language(wav, total, window_span=None, cancel_event=None, proc_hook=None):
     """Language vote on up to three windows; early-exits on unanimous high confidence."""
     span = float(window_span or total or 0)
     votes = {}
@@ -545,13 +761,24 @@ def detect_language(wav, total, window_span=None):
     tmp = os.path.join(os.path.dirname(wav), "langprobe.wav")
     try:
         for idx, frac in enumerate((0.25, 0.55, 0.8)):
+            if cancel_event is not None and cancel_event.is_set():
+                raise CancelledError("cancelled")
             start = max(0.0, span * frac - 15.0)
-            subprocess.run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", "20",
-                            "-i", wav, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", tmp],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-            proc = subprocess.run([WHISPER_BIN, "-m", WHISPER_MODEL, "-f", tmp, "-dl", "-l", "auto"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  timeout=300)
+            try:
+                run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", "20",
+                     "-i", wav, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", tmp],
+                    timeout=120, cancel_event=cancel_event, proc_hook=proc_hook)
+            except CancelledError:
+                raise
+            except RuntimeError:
+                continue
+            try:
+                proc = run([WHISPER_BIN, "-m", WHISPER_MODEL, "-f", tmp, "-dl", "-l", "auto"],
+                           timeout=300, cancel_event=cancel_event, proc_hook=proc_hook)
+            except CancelledError:
+                raise
+            except RuntimeError:
+                continue
             blob = (proc.stdout or "") + (proc.stderr or "")
             m = re.search(r"auto-detected language:\s*([a-zA-Z-]+)(?:\s*\(p = ([\d.]+)\))?", blob)
             if m:
@@ -576,12 +803,11 @@ def detect_language(wav, total, window_span=None):
     return code, (sum(conf) / len(conf) if conf else 0.0)
 
 
-def transcribe_chunk(path, base, language="auto"):
+def transcribe_chunk(path, base, language="auto", cancel_event=None, proc_hook=None):
     """Run whisper.cpp on one chunk; returns (segments, detected language)."""
-    proc = subprocess.run(
-        [WHISPER_BIN, "-m", WHISPER_MODEL, "-f", path, "-t", str(WHISPER_THREADS),
-         "-l", language, "-mc", "0", "-ojf", "-of", base],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=1800)
+    proc = run([WHISPER_BIN, "-m", WHISPER_MODEL, "-f", path, "-t", str(WHISPER_THREADS),
+                "-l", language, "-mc", "0", "-ojf", "-of", base],
+               timeout=1800, cancel_event=cancel_event, proc_hook=proc_hook)
     if proc.returncode != 0:
         raise RuntimeError("whisper failed: %s" % (proc.stderr or "")[-500:])
     json_path = base + ".json"
@@ -605,13 +831,23 @@ def transcribe_chunk(path, base, language="auto"):
     return segs, lang
 
 
+_CJK_CHARS = re.compile(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_WORD_CHARS = re.compile(r"[a-z0-9\u00c0-\u024f\u0400-\u04ff']+")
+
+
 def _shingles(text):
-    text = re.sub(r"[\s\W_]+", "", text or "").lower()
-    if not text:
-        return set()
-    if any("\u4e00" <= ch <= "\u9fff" for ch in text):
-        return {text[i:i + 2] for i in range(len(text) - 1)}
-    return set(re.findall(r"[a-z0-9']+", text.lower()))
+    """CJK text: character bigrams of the punctuation-stripped string. Latin,
+    Cyrillic etc.: the set of lowercase words, extracted BEFORE whitespace is
+    removed (stripping first used to collapse whole sentences into one token)."""
+    text = text or ""
+    if _CJK_CHARS.search(text):
+        cleaned = re.sub(r"[\s\W_]+", "", text).lower()
+        if not cleaned:
+            return set()
+        if len(cleaned) == 1:
+            return {cleaned}
+        return {cleaned[i:i + 2] for i in range(len(cleaned) - 1)}
+    return set(_WORD_CHARS.findall(text.lower()))
 
 
 def text_sim(a, b):
@@ -622,21 +858,26 @@ def text_sim(a, b):
     return 2.0 * len(A & B) / (len(A) + len(B))
 
 
-def _match_offset(observations, cues, window=30.0, min_sim=0.5):
-    """One-to-one greedy matching between recognised speech observations and cues.
+def _match_pairs(observations, cues, window=30.0, min_sim=0.5):
+    """Greedy one-to-one matching between recognised speech observations and cues.
 
-    Each observation is `(abs_start_sec, text)`. Each cue is matched at most once
-    (highest similarity first) so repeated phrases or loose windows cannot inflate
-    the match count. Returns `(diffs, matched_pairs)`.
+    Each observation is `(t, text)` or `(t, text, win_idx)`. Each cue matches at
+    most once (highest similarity first) so repeated phrases or loose windows
+    cannot inflate the match count. Returns `[(cue_start, obs_start, win_idx), ...]`.
     """
     if not observations or not cues:
-        return [], 0
+        return []
     ordered = sorted(enumerate(cues), key=lambda pair: pair[1]["start"])
     starts = [c["start"] for _, c in ordered]
     cue_shingles = [_shingles(c.get("src", "") or c.get("dst", "")) for _, c in ordered]
 
     candidates = []
-    for obs_idx, (t, text) in enumerate(observations):
+    for obs_idx, item in enumerate(observations):
+        if len(item) == 3:
+            t, text, win_idx = item
+        else:
+            t, text = item
+            win_idx = None
         obs_sh = _shingles(text)
         if not obs_sh:
             continue
@@ -649,28 +890,83 @@ def _match_offset(observations, cues, window=30.0, min_sim=0.5):
             sc = 2.0 * len(obs_sh & c_sh) / (len(obs_sh) + len(c_sh))
             if sc >= min_sim:
                 orig_idx, c = ordered[pos]
-                candidates.append((sc, -abs(t - c["start"]), obs_idx, orig_idx, t - c["start"]))
+                candidates.append((sc, -abs(t - c["start"]), obs_idx, orig_idx,
+                                   t, c["start"], win_idx))
 
     # Greedy one-to-one assignment: strongest text match first, closest timestamp breaks ties
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     used_obs = set()
     used_cues = set()
-    diffs = []
-    for _sc, _neg_dt, obs_idx, cue_idx, diff in candidates:
+    pairs = []
+    for _sc, _neg_dt, obs_idx, cue_idx, obs_t, cue_t, win_idx in candidates:
         if obs_idx in used_obs or cue_idx in used_cues:
             continue
         used_obs.add(obs_idx)
         used_cues.add(cue_idx)
-        diffs.append(diff)
+        pairs.append((cue_t, obs_t, win_idx))
+    return pairs
+
+
+def _match_offset(observations, cues, window=30.0, min_sim=0.5):
+    """Backward-compatible view of `_match_pairs`: returns `(diffs, count)`."""
+    pairs = _match_pairs(observations, cues, window=window, min_sim=min_sim)
+    diffs = [obs - cue for cue, obs, _win in pairs]
     return diffs, len(diffs)
 
 
+def _median(values):
+    values = sorted(values)
+    if not values:
+        return 0.0
+    return values[len(values) // 2]
+
+
+def fit_alignment(pairs):
+    """Fit `obs_start ~= cue_start * scale + offset` to (cue_start, obs_start) pairs.
+
+    Robust two-step fit: a constant-shift median first; a Theil-Sen median slope is
+    adopted only when the data genuinely supports drift (>= 6 pairs spanning >= 60 s,
+    slope inside [0.90, 1.10] and meaningfully != 1, and a strictly better residual
+    MAD). Returns `(offset, scale, mad)` rounded.
+    """
+    if not pairs:
+        return 0.0, 1.0, 0.0
+    cues = [cue for cue, _obs in pairs]
+    obs = [o for _cue, o in pairs]
+    diffs = [o - c for c, o in pairs]
+    med = _median(diffs)
+    const_mad = _median([abs(d - med) for d in diffs])
+
+    scale = 1.0
+    if len(pairs) >= 6 and (max(cues) - min(cues)) >= 60.0:
+        slopes = []
+        n = len(pairs)
+        for i in range(n):
+            for j in range(i + 1, n):
+                dt = cues[j] - cues[i]
+                if dt >= 30.0:
+                    slopes.append((obs[j] - obs[i]) / dt)
+        if slopes:
+            alpha = _median(slopes)
+            if 0.90 <= alpha <= 1.10 and abs(alpha - 1.0) >= 0.004:
+                res = [obs[i] - alpha * cues[i] for i in range(n)]
+                drift_off = _median(res)
+                drift_mad = _median([abs(r - drift_off) for r in res])
+                if drift_mad < const_mad * 0.75 and drift_mad <= 1.2:
+                    scale = alpha
+    residual = [obs[i] - scale * cues[i] for i in range(len(pairs))]
+    offset = _median(residual)
+    mad = _median([abs(r - offset) for r in residual])
+    return round(offset, 2), round(scale, 5), round(mad, 2)
+
+
 def align_by_content(path, cues, total, windows=(0.2, 0.5, 0.8), duration=30):
-    """Measure subtitle offset by one-to-one matching recognised speech to cue text.
+    """Measure subtitle offset/drift by one-to-one matching recognised speech to cue text.
 
     Only meaningful when the subtitle language matches the audio; cross-language
     tracks produce almost no matches, and the caller should report that instead
-    of shifting anything.
+    of shifting anything. Returns a dict with offset/scale/matches/windows_matched/
+    mad/langs (offset=None, mad=None when fewer than 6 matches).
     """
     observations = []
     langs = set()
@@ -698,14 +994,18 @@ def align_by_content(path, cues, total, windows=(0.2, 0.5, 0.8), duration=30):
         if lang:
             langs.add(lang)
         for seg in segs:
-            observations.append((seg["start"] + start, seg.get("src", "")))
-    diffs, count = _match_offset(observations, cues, window=30.0, min_sim=0.5)
+            observations.append((seg["start"] + start, seg.get("src", ""), i))
+    pairs = _match_pairs(observations, cues, window=30.0, min_sim=0.5)
+    count = len(pairs)
+    windows_matched = len({w for _c, _o, w in pairs if w is not None})
     if count < 6:
-        return None, count, None, sorted(langs)
-    diffs.sort()
-    med = diffs[count // 2]
-    mad = sorted(abs(d - med) for d in diffs)[count // 2]
-    return round(med, 2), count, round(mad, 2), sorted(langs)
+        return {"offset": None, "scale": 1.0, "matches": count,
+                "windows_matched": windows_matched, "mad": None,
+                "langs": sorted(langs)}
+    offset, scale, mad = fit_alignment([(c, o) for c, o, _w in pairs])
+    return {"offset": offset, "scale": scale, "matches": count,
+            "windows_matched": windows_matched, "mad": mad,
+            "langs": sorted(langs)}
 
 
 def _block_rms(samples):

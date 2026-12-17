@@ -199,10 +199,8 @@ def to_srt(cues, use_reviewed=True):
 
 
 def _ts(t):
-    h, rem = divmod(max(t, 0), 3600)
-    m, s = divmod(rem, 60)
-    ms = int(round((s - int(s)) * 1000))
-    return "%02d:%02d:%02d,%03d" % (int(h), int(m), int(s), ms)
+    # captions.srt_timestamp handles the ms==1000 rounding carry cleanly.
+    return captions.srt_timestamp(max(float(t), 0.0))
 
 
 def run(media, target="en", limit=None, title="", out_srt=None, out_json=None):
