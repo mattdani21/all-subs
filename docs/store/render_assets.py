@@ -150,9 +150,11 @@ body {
   position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
   pointer-events: none; z-index: 2;
 }
-.as-stack { width: min(92%, 1100px); text-align: center; font-size: var(--ofs, 21px); }
-.as-cue { display: block; }
-.as-cue + .as-cue { margin-top: .38em; }
+.as-stack {
+  width: min(92%, 1100px); text-align: center; font-size: var(--ofs, 21px);
+  display: flex; flex-direction: column; align-items: center; gap: .42em;
+}
+.cue-group { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
 .as-src, .as-dst {
   display: inline-block; max-width: 100%; padding: .18em .5em; border-radius: .35em;
   line-height: 1.3; letter-spacing: .01em; background: rgba(8,10,14,.74); color: #fff;
@@ -160,7 +162,7 @@ body {
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 .as-src {
-  font-size: .72em; color: #ffd479; background: rgba(8,10,14,.58); margin-bottom: .25em;
+  font-size: .72em; color: #ffd479; background: rgba(8,10,14,.58);
 }
 .as-dst { font-size: 1em; font-weight: 500; }
 .as-badge {
@@ -287,7 +289,12 @@ S1_CSS = """
 .film img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 42%; display: block; }
 .film .scrim {
   position: absolute; inset: 0; z-index: 1;
-  background: linear-gradient(180deg, rgba(4,6,11,.42) 0%, rgba(4,6,11,0) 17%, rgba(4,6,11,0) 54%, rgba(4,6,11,.8) 81%, rgba(4,6,11,.985) 100%);
+  background-image:
+    linear-gradient(180deg, rgba(4,6,11,.42) 0%, rgba(4,6,11,0) 17%),
+    linear-gradient(to top, rgba(8,10,14,.992) 0%, rgba(8,10,14,.975) 62%, rgba(8,10,14,.90) 76%, rgba(8,10,14,0) 100%);
+  background-size: 100% 100%, 100% 42%;
+  background-position: top, bottom;
+  background-repeat: no-repeat;
 }
 .film .as-stack { margin-bottom: 7.2%; }
 .s1 .as-overlay { --ofs: 23px; }
@@ -373,7 +380,7 @@ def build_screenshot_1(hero: str) -> str:
         <div class="as-badge">library subs</div>
         <div class="as-overlay s1">
           <div class="as-stack">
-            <span class="as-cue"><span class="as-src">我听见的是水声，不是钟声。</span><span class="as-dst">What I hear is water, not a bell.</span></span>
+            <div class="cue-group"><span class="as-src">我听见的是水声，不是钟声。</span><span class="as-dst">What I hear is water, not a bell.</span></div>
           </div>
         </div>
       </div>
@@ -557,8 +564,8 @@ def build_screenshot_2(hero: str) -> str:
         <div class="as-badge">library subs</div>
         <div class="as-overlay s2">
           <div class="as-stack">
-            <span class="as-cue"><span class="as-src">你听见了吗？钟楼已经过了三更。</span><span class="as-dst">Did you hear that? The bell tower has struck the third watch.</span></span>
-            <span class="as-cue"><span class="as-src">我听见的是水声，不是钟声。</span><span class="as-dst">What I hear is water, not a bell.</span></span>
+            <div class="cue-group"><span class="as-src">你听见了吗？钟楼已经过了三更。</span><span class="as-dst">Did you hear that? The bell tower has struck the third watch.</span></div>
+            <div class="cue-group"><span class="as-src">我听见的是水声，不是钟声。</span><span class="as-dst">What I hear is water, not a bell.</span></div>
           </div>
         </div>
       </div>
@@ -632,12 +639,12 @@ S3_CSS = """
 .cap .st { width: 7px; height: 7px; border-radius: 50%; background: #6ee7a8; flex: none; box-shadow: 0 0 0 3px rgba(110,231,168,.12); }
 .cap .st.off { background: #788496; box-shadow: 0 0 0 3px rgba(255,255,255,.05); }
 .cap .st.warm { background: #ffb454; box-shadow: 0 0 0 3px rgba(255,180,84,.12); }
-.cap .nm { font-size: 11px; font-weight: 640; color: #f2f5fa; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cap .sub { font-size: 8.5px; line-height: 1.3; color: #788496; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cap .nm { display: block; font-size: 11px; font-weight: 640; color: #f2f5fa; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cap .sub { display: block; font-size: 8.5px; line-height: 1.3; color: #788496; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cap .val { margin-left: auto; font: 600 8.5px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #6ee7a8; white-space: nowrap; flex: none; }
 .cap .val.off { color: #8b97a9; }
 .cap .val.warm { color: #ffd08a; }
-.cap-txt { min-width: 0; flex: 1; }
+.cap-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .token-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .token-box { flex: 1; height: 36px; background: #070a0e; border: 1px solid rgba(255,255,255,.1); border-radius: 9px; padding: 0 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #e9eef6; }
 .token-box span b { color: #ffd08a; font-weight: 700; }
@@ -705,8 +712,8 @@ def _cap(name: str, sub: str, val: str, tone: str = "") -> str:
     st_cls = "st" + (f" {tone}" if tone and tone != "ok" else "")
     val_cls = "val" + ("" if not tone or tone == "ok" else f" {tone}")
     return (
-        f'<div class="cap"><span class="{st_cls}"></span><span class="cap-txt">'
-        f'<span class="nm">{name}</span><span class="sub">{sub}</span></span>'
+        f'<div class="cap"><span class="{st_cls}"></span>'
+        f'<div class="cap-text"><div class="nm">{name}</div><div class="sub">{sub}</div></div>'
         f'<span class="{val_cls}">{val}</span></div>'
     )
 
@@ -721,7 +728,7 @@ def build_screenshot_3(hero: str) -> str:
             _cap("Wyzie library", "1,000 lookups/day free tier", "✓ Key saved"),
             _cap("OpenRouter Cloud", "opt-in · Gemini Flash · 402 failover", "○ Not set", "warm"),
             _cap("Offline Qwen3-4B", "16 GB+ RAM · llama.cpp · zero network", "○ Optional", "off"),
-            _cap("Pairing token", "0600 · ~/.allsubs/config.json", "✓ Paired"),
+            _cap("Pairing token", "0600 · ~/.allsubs/auth.token", "✓ Paired"),
         ]
     )
     html_body = f'''{topbar(
@@ -801,7 +808,7 @@ def build_screenshot_3(hero: str) -> str:
         <div class="as-badge">library subs</div>
         <div class="as-overlay">
           <div class="as-stack">
-            <span class="as-cue"><span class="as-src">灯还亮着，说明他还没有走。</span><span class="as-dst">The lantern is still lit — he hasn’t left yet.</span></span>
+            <div class="cue-group"><span class="as-src">灯还亮着，说明他还没有走。</span><span class="as-dst">The lantern is still lit — he hasn’t left yet.</span></div>
           </div>
         </div>
       </div>
@@ -997,7 +1004,12 @@ html, body { width: 1400px; height: 560px; }
 .pm-frame img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 42%; display: block; }
 .pm-frame .scrim {
   position: absolute; inset: 0; z-index: 1;
-  background: linear-gradient(180deg, rgba(4,6,11,.38) 0%, rgba(4,6,11,0) 18%, rgba(4,6,11,0) 52%, rgba(4,6,11,.78) 80%, rgba(4,6,11,.98) 100%);
+  background-image:
+    linear-gradient(180deg, rgba(4,6,11,.38) 0%, rgba(4,6,11,0) 18%),
+    linear-gradient(to top, rgba(8,10,14,.992) 0%, rgba(8,10,14,.975) 62%, rgba(8,10,14,.90) 76%, rgba(8,10,14,0) 100%);
+  background-size: 100% 100%, 100% 44%;
+  background-position: top, bottom;
+  background-repeat: no-repeat;
 }
 .pm-frame .as-stack { margin-bottom: 10.5%; }
 .pm-frame .as-overlay { --ofs: 16px; }
@@ -1063,7 +1075,7 @@ def build_promo_marquee(hero: str) -> str:
       <div class="as-badge">library subs</div>
       <div class="as-overlay">
         <div class="as-stack">
-          <span class="as-cue"><span class="as-src">灯还亮着，说明他还没有走。</span><span class="as-dst">The lantern is still lit — he hasn’t left yet.</span></span>
+          <div class="cue-group"><span class="as-src">灯还亮着，说明他还没有走。</span><span class="as-dst">The lantern is still lit — he hasn’t left yet.</span></div>
         </div>
       </div>
       <div class="pbar"><i></i></div>
