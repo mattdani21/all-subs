@@ -241,13 +241,13 @@
 
   /* Route tabs */
   .seg-tabs {
-    display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 2px;
+    display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 2px; justify-content: space-between;
     background: #080b10; border: 1px solid var(--line); border-radius: 10px; padding: 3px;
     scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
   }
   .seg-tabs [role="tab"] {
     flex: none; position: relative; appearance: none; border: 0; background: transparent;
-    color: var(--dim); font: 600 11px/1.2 var(--mono); padding: 9px 10px 11px; border-radius: 7px;
+    color: var(--dim); font: 600 11px/1.2 var(--mono); padding: 9px 11px 11px; border-radius: 7px;
     cursor: pointer; white-space: nowrap;
   }
   .seg-tabs [role="tab"]:hover { color: #fff; background: rgba(255, 255, 255, .04); }
@@ -650,18 +650,18 @@
           <span class="micro-note">Click a route to trace it</span>
         </div>
         <div class="seg-tabs" role="tablist" aria-label="Route simulator" focusgroup="tablist nomemory">
-          <button type="button" role="tab" id="rtab-1" aria-selected="true" tabindex="0">1 · Retrieve (2.4s, $0)</button>
-          <button type="button" role="tab" id="rtab-2" aria-selected="false" tabindex="-1">2 · This Mac (Whisper + DeepSeek)</button>
-          <button type="button" role="tab" id="rtab-3" aria-selected="false" tabindex="-1">3 · Cloud (Opt-in)</button>
+          <button type="button" role="tab" id="rtab-1" aria-selected="true" tabindex="0">1 · Retrieve</button>
+          <button type="button" role="tab" id="rtab-2" aria-selected="false" tabindex="-1">2 · This Mac</button>
+          <button type="button" role="tab" id="rtab-3" aria-selected="false" tabindex="-1">3 · Cloud</button>
         </div>
         <div role="tabpanel" aria-labelledby="rtab-1">
-          <div class="panel-inner"><p><strong>Retrieve runs first</strong> (unless you click <em>Use AI instead</em>): YouTube captions → site-native tracks → Wikidata → IMDb → Wyzie library, gated on 70–105% runtime coverage. <strong>2–8 s, $0.</strong></p></div>
+          <div class="panel-inner"><p><strong>Retrieve runs first</strong> (unless you click <em>Use AI instead</em>): YouTube captions → site-native tracks → Wikidata → IMDb → Wyzie library, gated on 70–105% runtime coverage. <strong>2.4 s · $0</strong> for this sample (2–8 s on full films).</p></div>
         </div>
         <div role="tabpanel" aria-labelledby="rtab-2" hidden="until-found">
-          <div class="panel-inner"><p><strong>Default AI mode</strong> when no usable track exists. Local <code>whisper.cpp</code> on Apple Silicon Metal + prefix-cached DeepSeek on compact cue batches. <strong>Audio stays on this Mac.</strong></p></div>
+          <div class="panel-inner"><p><strong>Default AI mode</strong> when no usable track exists. Local <code>whisper.cpp</code> on Apple Silicon Metal + prefix-cached DeepSeek on compact cue batches. <strong>Whisper + DeepSeek · 11–17 min / film · ~$0.02–0.04.</strong> Audio stays on this Mac.</p></div>
         </div>
         <div role="tabpanel" aria-labelledby="rtab-3" hidden="until-found">
-          <div class="panel-inner"><p><strong>Opt-in Cloud mode.</strong> 32 kbps mono MP3 chunks to OpenRouter / Gemini Flash — no 1.5 GB local model needed. Any 402 or error <strong>fails over to local Whisper</strong>.</p></div>
+          <div class="panel-inner"><p><strong>Opt-in Cloud mode.</strong> 32 kbps mono MP3 chunks to OpenRouter / Gemini Flash — no 1.5 GB local model needed. <strong>4.9 s / 60 s · ~$0.30 / film.</strong> Any 402 or error <strong>fails over to local Whisper</strong>.</p></div>
         </div>
         <div class="trace-head">
           <span class="micro-label">PIPELINE TRACE</span>
