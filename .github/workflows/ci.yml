@@ -5,55 +5,147 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Compile engine modules & run unit tests
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Ensure ffmpeg and basic checks
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+          fi
+          ffmpeg -version | head -1
+          node --version
+          python3 --version
+          bash -n allsubs
+          if command -v ruby >/dev/null 2>&1; then
+            ruby -c packaging/allsubs.rb
+          else
+            echo "ruby not installed; skipping formula syntax check"
+          fi
+
+      - name: CLI unit, integration, and extension tests
         run: ./allsubs test
 
-      - name: Validate manifest, icons, and release artefacts
+      - name: Deterministic end-to-end demo self-check
+        run: ./allsubs demo --check
+
+      - name: Build and validate release artefacts
         run: |
           ./allsubs package
           python3 - <<'PY'
-          import json, os, struct, zipfile
+          import json
+          import os
+          import re
+          import struct
+          import subprocess
+          import zipfile
 
-          with open("extension/manifest.json") as fh:
+          with open("extension/manifest.json", encoding="utf-8") as fh:
               m = json.load(fh)
-          assert m["manifest_version"] == 3
+          assert m["manifest_version"] == 3, "manifest must be MV3"
           assert len(m["description"]) <= 132, "manifest description exceeds 132 chars"
           ver = m["version"]
+          assert ver and re.match(r"^\d+\.\d+\.\d+$", ver), "bad manifest version: %r" % ver
 
-          # Verify every declared icon exists with exact PNG dimensions
+          # Every declared icon exists with exact PNG dimensions
           for size_str, rel in m.get("icons", {}).items():
               path = os.path.join("extension", rel)
-              assert os.path.isfile(path), f"missing icon {path}"
-              with open(path, "rb") as f:
-                  head = f.read(24)
-              assert head[:8] == b"\x89PNG\r\n\x1a\n"
+              assert os.path.isfile(path), "missing icon %s" % path
+              with open(path, "rb") as fh:
+                  head = fh.read(24)
+              assert head[:8] == b"\x89PNG\r\n\x1a\n", "%s is not a PNG" % rel
               w, h = struct.unpack(">II", head[16:24])
               want = int(size_str)
-              assert (w, h) == (want, want), f"{rel}: got {w}x{h}, want {want}x{want}"
+              assert (w, h) == (want, want), "%s: got %dx%d, want %dx%d" % (rel, w, h, want, want)
 
-          # Verify both release zips are clean and exclude secrets / dev junk
-          src_zip = f"dist/AllSubs-{ver}.zip"
-          ext_zip = f"dist/AllSubs-extension-{ver}.zip"
-          for zp in (src_zip, ext_zip):
-              assert os.path.isfile(zp), f"missing {zp}"
-              with zipfile.ZipFile(zp) as zf:
-                  basenames = {os.path.basename(n.rstrip("/")) for n in zf.namelist()}
-                  for bad in (".env", ".DS_Store", "CHROMEWEBSTORE.md", "review-pack.md", "review-prompt.md"):
-                      assert bad not in basenames, f"leaked {bad} in {zp}"
+          # Release ZIPs exist and checksums verify
+          src_zip = "dist/AllSubs-%s.zip" % ver
+          ext_zip = "dist/AllSubs-extension-%s.zip" % ver
+          sums = "dist/SHA256SUMS.txt"
+          for path in (src_zip, ext_zip, sums):
+              assert os.path.isfile(path), "missing release artefact %s" % path
+          subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS.txt"], cwd="dist", check=True)
+
+          # Source bundle contains the curated files; extension bundle is standalone
+          required_src = [
+              "allsubs", "README.md", "LICENSE", ".env.example",
+              "engine/server.py", "engine/captions.py",
+              "extension/manifest.json", "extension/overlay.js",
+              "packaging/allsubs.rb", "packaging/io.allsubs.engine.plist.tmpl",
+              "test/test_units.py", "test/demo.py", "test/player.html",
+              "test/serve.py", "test/blank.html", "docs/index.html",
+          ]
+          optional_src = ["test/test_overlay.mjs", "docs/demo.html"]
+
+          def check_no_junk(zp, names):
+              for name in names:
+                  parts = name.split("/")
+                  base = parts[-1]
+                  assert base != ".env", "leaked .env in %s: %s" % (zp, name)
+                  assert base != ".DS_Store", "leaked .DS_Store in %s: %s" % (zp, name)
+                  assert base != "CHROMEWEBSTORE.md", "leaked CHROMEWEBSTORE.md in %s: %s" % (zp, name)
+                  assert base != "auth.token", "leaked auth.token in %s: %s" % (zp, name)
+                  assert base != ".engine.pid", "leaked .engine.pid in %s: %s" % (zp, name)
+                  assert "__pycache__" not in parts, "leaked __pycache__ in %s: %s" % (zp, name)
+                  assert not base.endswith(".pyc"), "leaked .pyc in %s: %s" % (zp, name)
+                  assert not base.endswith(".pid"), "leaked .pid in %s: %s" % (zp, name)
+                  assert not base.endswith(".part"), "leaked .part in %s: %s" % (zp, name)
+                  assert not re.match(r"^review-.*\.md$", base), "leaked review note in %s: %s" % (zp, name)
+
+          with zipfile.ZipFile(src_zip) as zf:
+              names = set(zf.namelist())
+              check_no_junk(src_zip, names)
+              prefix = "AllSubs-%s/" % ver
+              assert prefix + "allsubs" in names, "source zip missing top-level allsubs"
+              for rel in required_src:
+                  assert prefix + rel in names, "source zip missing %s" % rel
+              for rel in optional_src:
+                  if os.path.isfile(rel):
+                      assert prefix + rel in names, "source zip missing %s (present in repo)" % rel
+
           with zipfile.ZipFile(ext_zip) as zf:
-              assert "manifest.json" in zf.namelist()
-              assert "icons/icon-128.png" in zf.namelist()
+              names = set(zf.namelist())
+              check_no_junk(ext_zip, names)
+              for rel in ("manifest.json", "overlay.js", "content.js", "background.js",
+                          "icons/icon-16.png", "icons/icon-32.png",
+                          "icons/icon-48.png", "icons/icon-128.png"):
+                  assert rel in names, "extension zip missing %s" % rel
           print("All release artefact checks passed for v" + ver)
+          PY
+
+      - name: Validate LaunchAgent plist template
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          raw = open("packaging/io.allsubs.engine.plist.tmpl", encoding="utf-8").read()
+          filled = (raw.replace("__ROOT__", "/tmp/allsubs")
+                       .replace("__HOME__", "/tmp/home")
+                       .replace("__PYTHON__", "/usr/bin/python3")
+                       .replace("__PORT__", "8765"))
+          pl = plistlib.loads(filled.encode())
+          assert pl["Label"] == "io.allsubs.engine"
+          assert pl["ProgramArguments"] == ["/usr/bin/python3", "/tmp/allsubs/engine/server.py"]
+          assert pl["EnvironmentVariables"]["ALLSUBS_PORT"] == "8765"
+          assert pl["EnvironmentVariables"]["PATH"] == "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+          assert pl["RunAtLoad"] is True
+          assert pl["KeepAlive"] == {"SuccessfulExit": False}
+          assert pl["StandardOutPath"] == "/tmp/home/.allsubs/engine.log"
+          assert pl["StandardErrorPath"] == "/tmp/home/.allsubs/engine.log"
+          print("plist template valid!")
           PY

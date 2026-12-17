@@ -1,240 +1,1454 @@
 #!/bin/bash
-# All Subs engine control: ./allsubs setup|model|doctor|start|stop|status|logs|test|clean|package|local-model|handoff
+# All Subs engine CLI:
+#   setup | model | token | doctor | start | stop | restart | status | logs |
+#   service | demo | caption | test | clean | package | local-model
 set -uo pipefail
 # never inherit a foreign virtualenv's site-packages
 unset PYTHONPATH PYTHONHOME 2>/dev/null || true
+
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 PIDFILE="$ROOT/.engine.pid"
 LOG="$HOME/.allsubs/engine.log"
 CONFIG="$HOME/.allsubs/config.json"
 PORT="${ALLSUBS_PORT:-8765}"
 MODEL="$HOME/.whisper-models/ggml-large-v3-turbo.bin"
-MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
-mkdir -p "$HOME/.allsubs" "$(dirname "$MODEL")"
+MODEL_URL="${ALLSUBS_MODEL_URL:-https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin}"
+MODEL_MIN_BYTES=1400000000
+TOKEN_FILE="$HOME/.allsubs/auth.token"
+SERVICE_LABEL="io.allsubs.engine"
+PLIST_DEST="$HOME/Library/LaunchAgents/$SERVICE_LABEL.plist"
+mkdir -p "$HOME/.allsubs" "$(dirname "$MODEL")" 2>/dev/null || true
+
+usage() {
+  cat <<EOF
+usage: allsubs <command> [options]
+
+commands:
+  setup [--lite|--full]           Install missing dependencies + whisper model
+  model [--force]                 Download + verify whisper large-v3-turbo atomically
+  token [--rotate]                Print (or rotate) the local pairing token
+  doctor [--json]                 Capability matrix + paste-able diagnostics
+  start | stop | restart          Control the local engine (127.0.0.1:$PORT)
+  status [--json]                 Query /health
+  logs [N]                        Show the last N engine log lines
+  service install|uninstall|status   macOS LaunchAgent ($SERVICE_LABEL)
+  demo [--check] [--asr]          Reproducible demo / headless self-check
+  caption <media> [args...]       Creator pipeline (engine/creator.py)
+  test                            Compile check + unit/integration + JS checks
+  clean                           Remove temp workdirs + .part files, show cache size
+  package                         Build release ZIPs + SHA256SUMS.txt in dist/
+  local-model                     Download the optional local translation model
+EOF
+}
 
 running() {
-  [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+  [ -f "$PIDFILE" ] || return 1
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+
+is_allsubs_up() {
+  curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"version"'
+}
+
+print_urls() {
+  echo "engine:    http://127.0.0.1:$PORT"
+  echo "dashboard: http://127.0.0.1:$PORT/jobs"
+  echo "pairing:   http://127.0.0.1:$PORT/pair"
 }
 
 key_source() {
   local env_var="${1:-DEEPSEEK_API_KEY}"
   local cfg_key="${2:-deepseek_api_key}"
-  if [ -n "${!env_var:-}" ]; then echo "environment"; return 0; fi
+  if [ -n "$(printenv "$env_var" 2>/dev/null || true)" ]; then
+    echo "environment"
+    return 0
+  fi
+  local f
   for f in "$ROOT/.env" "$HOME/.hermes/.env"; do
-    if [ -f "$f" ] && grep -q "^${env_var}=." "$f" 2>/dev/null; then echo "$f"; return 0; fi
+    if [ -f "$f" ] && grep -q "^${env_var}=." "$f" 2>/dev/null; then
+      echo "$f"
+      return 0
+    fi
   done
-  if [ -f "$CONFIG" ] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get(sys.argv[2]) else 1)" "$CONFIG" "$cfg_key" 2>/dev/null; then
+  if [ -f "$CONFIG" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if str(d.get(sys.argv[2]) or "").strip() else 1)' "$CONFIG" "$cfg_key" 2>/dev/null; then
     echo "$CONFIG"
     return 0
   fi
   return 1
 }
 
+file_size() {
+  wc -c < "$1" 2>/dev/null | tr -d ' '
+}
+
+sha256_of() {
+  local path="$1"
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$path" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$path" | awk '{print $1}'
+  else
+    python3 - "$path" <<'PY'
+import hashlib
+import sys
+h = hashlib.sha256()
+with open(sys.argv[1], "rb") as fh:
+    for chunk in iter(lambda: fh.read(1 << 20), b""):
+        h.update(chunk)
+print(h.hexdigest())
+PY
+  fi
+}
+
 download_model() {
-  if [ -s "$MODEL" ]; then
-    echo "model: $(du -h "$MODEL" | cut -f1) at $MODEL"
+  local force="${1:-0}"
+  local sz hash want
+  if [ "$force" = "1" ]; then
+    rm -f "$MODEL.part"
+  fi
+  if [ "$force" != "1" ] && [ -f "$MODEL" ]; then
+    sz="$(file_size "$MODEL")"
+    sz="${sz:-0}"
+    if [ "$sz" -ge "$MODEL_MIN_BYTES" ]; then
+      echo "model: $(du -h "$MODEL" | cut -f1) at $MODEL"
+      hash="$(sha256_of "$MODEL")"
+      echo "sha256: $hash"
+      if [ -n "${ALLSUBS_MODEL_SHA256:-}" ]; then
+        want="$(printf '%s' "$ALLSUBS_MODEL_SHA256" | tr '[:upper:]' '[:lower:]')"
+        if [ "$want" != "$hash" ]; then
+          echo "model: checksum mismatch for existing model (ALLSUBS_MODEL_SHA256) — run ./allsubs model --force"
+          return 1
+        fi
+        echo "model: checksum verified (ALLSUBS_MODEL_SHA256)"
+      fi
+      return 0
+    fi
+    echo "model: existing file is too small ($sz bytes < $MODEL_MIN_BYTES) — re-downloading"
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "model: curl not found; cannot download $MODEL_URL"
+    return 1
+  fi
+  echo "downloading whisper large-v3-turbo (~1.6 GB, one time) to $MODEL.part"
+  if ! curl -L --fail --progress-bar -C - -o "$MODEL.part" "$MODEL_URL"; then
+    echo "model: download failed (partial kept at $MODEL.part for resume)"
+    return 1
+  fi
+  sz="$(file_size "$MODEL.part")"
+  sz="${sz:-0}"
+  if [ "$sz" -lt "$MODEL_MIN_BYTES" ]; then
+    echo "model: downloaded file too small ($sz bytes < $MODEL_MIN_BYTES); refusing to install"
+    rm -f "$MODEL.part"
+    return 1
+  fi
+  hash="$(sha256_of "$MODEL.part")"
+  echo "sha256: $hash"
+  if [ -n "${ALLSUBS_MODEL_SHA256:-}" ]; then
+    want="$(printf '%s' "$ALLSUBS_MODEL_SHA256" | tr '[:upper:]' '[:lower:]')"
+    if [ "$want" != "$hash" ]; then
+      echo "model: checksum mismatch — expected $want, got $hash; refusing to install"
+      rm -f "$MODEL.part"
+      return 1
+    fi
+    echo "model: checksum verified (ALLSUBS_MODEL_SHA256)"
+  fi
+  if ! mv -f "$MODEL.part" "$MODEL"; then
+    echo "model: failed to move verified download into place at $MODEL"
+    return 1
+  fi
+  echo "model: installed $(du -h "$MODEL" | cut -f1) at $MODEL"
+  return 0
+}
+
+ensure_token() {
+  python3 - "$ROOT/engine" "$TOKEN_FILE" <<'PY'
+import os
+import secrets
+import sys
+
+engine_dir, token_file = sys.argv[1], sys.argv[2]
+
+
+def read_token():
+    try:
+        with open(token_file) as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def write_token(tok):
+    os.makedirs(os.path.dirname(token_file), exist_ok=True)
+    tmp = token_file + ".tmp.%d" % os.getpid()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(tok)
+    os.replace(tmp, token_file)
+    os.chmod(token_file, 0o600)
+
+
+def from_server_helper():
+    if engine_dir not in sys.path:
+        sys.path.insert(0, engine_dir)
+    candidates = []
+    for mod_name in ("server", "captions"):
+        try:
+            mod = __import__(mod_name)
+        except Exception:
+            continue
+        for name in ("ensure_auth_token", "ensure_token", "get_or_create_token",
+                     "load_or_create_token", "ensure_token_file", "get_auth_token",
+                     "read_or_create_token", "auth_token"):
+            fn = getattr(mod, name, None)
+            if callable(fn) and fn not in candidates:
+                candidates.append(fn)
+        for name in dir(mod):
+            low = name.lower()
+            if "token" in low and ("ensure" in low or "create" in low):
+                fn = getattr(mod, name, None)
+                if callable(fn) and fn not in candidates:
+                    candidates.append(fn)
+    for fn in candidates:
+        for args in ((), (token_file,), (token_file, True)):
+            try:
+                value = fn(*args)
+            except TypeError:
+                continue
+            except Exception:
+                break
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
+tok = read_token()
+if not tok:
+    tok = from_server_helper()
+if not tok:
+    tok = read_token()
+if not tok:
+    tok = secrets.token_hex(24)
+    write_token(tok)
+try:
+    os.chmod(token_file, 0o600)
+except OSError:
+    pass
+if not tok:
+    sys.exit(1)
+print(tok)
+PY
+}
+
+rotate_token() {
+  python3 - "$TOKEN_FILE" <<'PY'
+import os
+import secrets
+import sys
+
+path = sys.argv[1]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+tok = secrets.token_hex(24)
+tmp = path + ".tmp.%d" % os.getpid()
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as fh:
+    fh.write(tok)
+os.replace(tmp, path)
+os.chmod(path, 0o600)
+print(tok)
+PY
+}
+
+do_start() {
+  if is_allsubs_up; then
+    echo "engine already running on http://127.0.0.1:$PORT"
+    print_urls
     return 0
   fi
-  echo "downloading whisper large-v3-turbo (~1.5 GB, one time)"
-  curl -L --fail --progress-bar -C - -o "$MODEL" "$MODEL_URL"
+  if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "start: port $PORT is held by another process:"
+    lsof -nP -iTCP:"$PORT" -sTCP:LISTEN || true
+    echo "stop that process (or run with ALLSUBS_PORT=...) and retry"
+    return 1
+  fi
+  mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+  nohup env -u PYTHONPATH -u PYTHONHOME python3 "$ROOT/engine/server.py" >>"$LOG" 2>&1 </dev/null &
+  local pid=$!
+  echo "$pid" > "$PIDFILE"
+  local i=0
+  while [ "$i" -lt 50 ]; do
+    if is_allsubs_up; then
+      echo "engine up on http://127.0.0.1:$PORT (pid $pid)"
+      print_urls
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      break
+    fi
+    sleep 0.3
+    i=$((i + 1))
+  done
+  echo "start: engine failed to answer /health on http://127.0.0.1:$PORT"
+  if [ -f "$LOG" ]; then
+    echo "start: last log lines ($LOG):"
+    tail -n 20 "$LOG" || true
+  fi
+  rm -f "$PIDFILE"
+  return 1
+}
+
+do_stop() {
+  if running; then
+    local pid
+    pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+    kill "$pid" 2>/dev/null || true
+    local i=0
+    while [ "$i" -lt 20 ]; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.15
+      i=$((i + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE"
+    echo "stopped (pid $pid)"
+  else
+    rm -f "$PIDFILE"
+    echo "not running"
+  fi
+  return 0
+}
+
+do_test() {
+  local failed=0 js
+  echo "== python compile check =="
+  if ! python3 -m py_compile "$ROOT"/engine/*.py "$ROOT"/test/*.py; then
+    echo "test: py_compile failed"
+    failed=1
+  fi
+  echo "== unit & integration tests =="
+  if ! python3 "$ROOT/test/test_units.py"; then
+    echo "test: test_units.py failed"
+    failed=1
+  fi
+  if command -v node >/dev/null 2>&1; then
+    echo "== extension JS syntax =="
+    for js in "$ROOT"/extension/*.js; do
+      [ -f "$js" ] || continue
+      if ! node --check "$js"; then
+        echo "test: node --check failed: $js"
+        failed=1
+      fi
+    done
+    if [ -f "$ROOT/test/test_overlay.mjs" ]; then
+      echo "== overlay tests =="
+      if ! node "$ROOT/test/test_overlay.mjs"; then
+        echo "test: test_overlay.mjs failed"
+        failed=1
+      fi
+    fi
+  else
+    echo "node not found — skipping extension JS checks"
+  fi
+  if [ "$failed" -eq 0 ]; then
+    echo "all tests passed"
+  else
+    echo "tests failed"
+  fi
+  return "$failed"
+}
+
+render_plist() {
+  local tmpl="$ROOT/packaging/io.allsubs.engine.plist.tmpl"
+  local pybin
+  pybin="$(command -v python3 || true)"
+  if [ -z "$pybin" ]; then
+    echo "service: python3 not found"
+    return 1
+  fi
+  if [ ! -f "$tmpl" ]; then
+    echo "service: template missing at $tmpl"
+    return 1
+  fi
+  if ! mkdir -p "$HOME/Library/LaunchAgents"; then
+    echo "service: failed to create $HOME/Library/LaunchAgents"
+    return 1
+  fi
+  if ! python3 - "$tmpl" "$PLIST_DEST" "$ROOT" "$HOME" "$pybin" "$PORT" <<'PY'
+import sys
+import xml.sax.saxutils as sx
+
+tmpl, dest, root, home, pybin, port = sys.argv[1:7]
+try:
+    with open(tmpl, "r", encoding="utf-8") as fh:
+        raw = fh.read()
+except OSError as exc:
+    print("service: cannot read template: %s" % exc, file=sys.stderr)
+    sys.exit(1)
+repl = {"__ROOT__": root, "__HOME__": home, "__PYTHON__": pybin, "__PORT__": str(port)}
+for key, value in repl.items():
+    raw = raw.replace(key, sx.escape(value))
+try:
+    with open(dest, "w", encoding="utf-8") as fh:
+        fh.write(raw)
+except OSError as exc:
+    print("service: cannot write plist: %s" % exc, file=sys.stderr)
+    sys.exit(1)
+PY
+  then
+    echo "service: failed to render LaunchAgent plist to $PLIST_DEST"
+    return 1
+  fi
+  return 0
+}
+
+service_install() {
+  render_plist || { echo "service install: plist rendering failed"; return 1; }
+  local uid domain loaded=0
+  uid="$(id -u)"
+  domain="gui/$uid"
+  if launchctl print "$domain/$SERVICE_LABEL" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$SERVICE_LABEL" >/dev/null 2>&1 || launchctl bootout "$domain" "$PLIST_DEST" >/dev/null 2>&1 || true
+    sleep 0.3
+  fi
+  if launchctl bootstrap "$domain" "$PLIST_DEST" 2>/dev/null; then
+    loaded=1
+  elif launchctl load -w "$PLIST_DEST" 2>/dev/null; then
+    loaded=1
+  fi
+  if [ "$loaded" -ne 1 ]; then
+    echo "service install: launchctl bootstrap/load failed for $PLIST_DEST"
+    return 1
+  fi
+  echo "service installed: $SERVICE_LABEL"
+  echo "plist: $PLIST_DEST"
+  echo "log:   $LOG"
+  return 0
+}
+
+service_uninstall() {
+  local uid domain
+  uid="$(id -u)"
+  domain="gui/$uid"
+  launchctl bootout "$domain/$SERVICE_LABEL" >/dev/null 2>&1 || true
+  if [ -f "$PLIST_DEST" ]; then
+    launchctl unload -w "$PLIST_DEST" >/dev/null 2>&1 || true
+    if ! rm -f "$PLIST_DEST"; then
+      echo "service uninstall: failed to remove $PLIST_DEST"
+      return 1
+    fi
+    echo "service uninstalled: removed $PLIST_DEST"
+  else
+    echo "service uninstalled: not installed ($PLIST_DEST absent)"
+  fi
+  return 0
+}
+
+service_status() {
+  local uid domain out state pid
+  uid="$(id -u)"
+  domain="gui/$uid"
+  out="$(launchctl print "$domain/$SERVICE_LABEL" 2>/dev/null)" || out=""
+  if [ -n "$out" ]; then
+    if printf '%s\n' "$out" | grep -q 'state = running'; then
+      state="running"
+    else
+      state="not running"
+    fi
+    pid="$(printf '%s\n' "$out" | awk '/pid = [0-9]+/ { print $3; exit }')"
+    if [ -n "$pid" ]; then
+      echo "service: $SERVICE_LABEL loaded ($state, pid $pid)"
+    else
+      echo "service: $SERVICE_LABEL loaded ($state)"
+    fi
+    echo "plist: $PLIST_DEST"
+    [ "$state" = "running" ] && return 0
+    return 1
+  fi
+  if [ -f "$PLIST_DEST" ]; then
+    echo "service: $SERVICE_LABEL installed but not loaded ($PLIST_DEST)"
+  else
+    echo "service: $SERVICE_LABEL not installed ($PLIST_DEST)"
+  fi
+  return 1
+}
+
+copy_tree_clean() {
+  local src="$1" dst="$2"
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a \
+      --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' \
+      --exclude='*.pid' --exclude='.env' --exclude='auth.token' \
+      --exclude='CHROMEWEBSTORE.md' --exclude='review-*.md' --exclude='*.part' \
+      "$src/" "$dst/" || return 1
+  else
+    cp -R "$src/." "$dst/" || return 1
+  fi
+  return 0
+}
+
+assert_clean_stage() {
+  local dir="$1"
+  python3 - "$dir" <<'PY'
+import os
+import re
+import sys
+
+root = sys.argv[1]
+bad = []
+for base, dirs, files in os.walk(root):
+    for name in dirs:
+        if name in ("__pycache__", ".git"):
+            bad.append(os.path.join(base, name))
+    for name in files:
+        if (name in (".env", ".DS_Store", "CHROMEWEBSTORE.md", "auth.token", ".engine.pid")
+                or name.endswith(".pyc") or name.endswith(".pid") or name.endswith(".part")
+                or re.match(r"^review-.*\.md$", name)):
+            bad.append(os.path.join(base, name))
+if bad:
+    for path in bad:
+        print("package: forbidden file in release stage: %s" % path, file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
 case "${1:-status}" in
   setup)
     lite=0
-    if [ "${2:-}" = "--lite" ] || [ "${2:-}" = "--no-model" ]; then lite=1; fi
+    shift
+    for arg in "$@"; do
+      case "$arg" in
+        --lite|--no-model) lite=1 ;;
+        --full) lite=0 ;;
+        -h|--help) echo "usage: $0 setup [--lite|--full]"; exit 0 ;;
+        *) echo "setup: unknown option: $arg"; exit 2 ;;
+      esac
+    done
     fail=0
-    if ! command -v brew >/dev/null; then
-      echo "Homebrew is required first: https://brew.sh"; exit 1
+    OS_NAME="$(uname -s 2>/dev/null || echo unknown)"
+    ARCH="$(uname -m 2>/dev/null || echo unknown)"
+    echo "platform: $(uname -sr 2>/dev/null || echo unknown) ($ARCH)"
+    if [ "$OS_NAME" = "Darwin" ] && command -v sw_vers >/dev/null 2>&1; then
+      echo "macos: $(sw_vers -productVersion 2>/dev/null || echo unknown)"
     fi
-    pkgs=()
-    command -v ffmpeg >/dev/null || pkgs+=(ffmpeg)
-    command -v yt-dlp >/dev/null || pkgs+=(yt-dlp)
-    if [ $lite -eq 0 ]; then
-      command -v whisper-cli >/dev/null || pkgs+=(whisper-cpp)
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
+      echo "python: $(python3 -V 2>&1)"
+    else
+      echo "setup: python3 >= 3.9 is missing (install Xcode Command Line Tools: xcode-select --install)"
+      fail=1
     fi
-    if [ ${#pkgs[@]} -gt 0 ]; then
-      echo "installing: ${pkgs[*]}"
-      HOMEBREW_NO_AUTO_UPDATE=1 brew install "${pkgs[@]}" || fail=1
+    pkgs=""
+    command -v ffmpeg >/dev/null 2>&1 || pkgs="$pkgs ffmpeg"
+    command -v yt-dlp >/dev/null 2>&1 || pkgs="$pkgs yt-dlp"
+    if [ "$lite" -eq 0 ]; then
+      command -v whisper-cli >/dev/null 2>&1 || pkgs="$pkgs whisper-cpp"
+    fi
+    pkgs="$(printf '%s' "$pkgs" | sed 's/^ *//')"
+    if [ -n "$pkgs" ]; then
+      if command -v brew >/dev/null 2>&1; then
+        echo "installing missing packages: $pkgs"
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install $pkgs || { echo "setup: brew install failed for:$pkgs"; fail=1; }
+      else
+        echo "setup: Homebrew is required to install missing packages ($pkgs): https://brew.sh"
+        fail=1
+      fi
     else
       echo "binaries: required tools present"
     fi
-    if [ $lite -eq 0 ]; then
-      download_model || fail=1
+    if [ "$lite" -eq 0 ]; then
+      download_model 0 || { echo "setup: whisper model download/verification failed"; fail=1; }
     else
       echo "model: skipped (--lite; run ./allsubs model later if you need local transcription)"
     fi
-    if python3 -c "import youtube_transcript_api" 2>/dev/null; then
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import youtube_transcript_api' 2>/dev/null; then
       echo "youtube captions: present"
-    elif python3 -m pip install --user -q youtube-transcript-api 2>/dev/null; then
-      echo "youtube captions: installed"
-    elif python3 -m pip install --user -q --break-system-packages youtube-transcript-api 2>/dev/null; then
-      echo "youtube captions: installed (Homebrew Python)"
-    else
-      echo "youtube captions: optional install failed (YouTube native captions unavailable)"
-    fi
-    if python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" 2>/dev/null; then
-      echo "python: $(python3 -V)"
-    else
-      echo "python3 >= 3.9 is missing (install Xcode Command Line Tools: xcode-select --install)"
-      fail=1
-    fi
-    if src=$(key_source DEEPSEEK_API_KEY deepseek_api_key); then
-      echo "deepseek key: $src"
-    elif src=$(key_source OPENROUTER_API_KEY openrouter_api_key); then
-      echo "openrouter key: $src (cloud mode)"
-    else
-      echo "api key: not set yet — add DEEPSEEK_API_KEY in extension Settings or $ROOT/.env"
-    fi
-    [ $fail -eq 0 ] && echo "setup complete — ./allsubs start" || echo "setup finished with problems above"
-    exit $fail
-    ;;
-  model)
-    download_model
-    ;;
-  doctor)
-    ok=0
-    printf "%-16s " "python3"; python3 -V 2>&1 || { echo missing; ok=1; }
-    printf "%-16s " "ffmpeg"; (ffmpeg -version 2>/dev/null | head -1) || { echo missing; ok=1; }
-    printf "%-16s " "whisper-cli"; command -v whisper-cli || echo "missing (optional for retrieval/cloud)"
-    printf "%-16s " "yt-dlp"
-    if command -v yt-dlp >/dev/null; then yt-dlp --version
-    elif [ -x "$HOME/Library/Python/3.9/bin/yt-dlp" ]; then "$HOME/Library/Python/3.9/bin/yt-dlp" --version
-    else echo missing; ok=1; fi
-    printf "%-16s " "model"; if [ -s "$MODEL" ]; then du -h "$MODEL" | cut -f1; else echo "missing (./allsubs model)"; fi
-    printf "%-16s " "deepseek key"; if src=$(key_source DEEPSEEK_API_KEY deepseek_api_key); then echo "$src"; else echo "not set (Settings or .env)"; fi
-    printf "%-16s " "wyzie key"; if src=$(key_source WYZIE_API_KEY wyzie_api_key); then echo "$src"; else echo "not set (optional, library lookup)"; fi
-    printf "%-16s " "openrouter key"; if src=$(key_source OPENROUTER_API_KEY openrouter_api_key); then echo "$src"; else echo "not set (optional, cloud mode)"; fi
-    printf "%-16s " "engine"
-    curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null && echo || { echo "offline (./allsubs start)"; ok=1; }
-    printf "%-16s " "extension"; [ -f "$ROOT/extension/manifest.json" ] && echo "$ROOT/extension" || { echo missing; ok=1; }
-    printf "%-16s " "youtube subs"
-    python3 -c "import youtube_transcript_api" 2>/dev/null && echo present \
-      || echo "missing (./allsubs setup)"
-    printf "%-16s " "chrome"; [ -d "/Applications/Google Chrome.app" ] && echo present || echo "not found"
-    printf "%-16s " "port"
-    if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-      if curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"version"'; then
-        echo "allsubs"
+    elif command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
+      if python3 -m pip install --user -q --disable-pip-version-check --timeout 8 --retries 1 youtube-transcript-api 2>/dev/null; then
+        echo "youtube captions: installed"
+      elif python3 -m pip install --user -q --disable-pip-version-check --timeout 8 --retries 1 --break-system-packages youtube-transcript-api 2>/dev/null; then
+        echo "youtube captions: installed (Homebrew Python)"
       else
-        echo "held by another process"; ok=1
+        echo "youtube captions: optional install failed (YouTube native captions unavailable)"
       fi
     else
-      echo "free"
+      echo "youtube captions: optional install skipped (pip unavailable; YouTube native captions unavailable)"
     fi
-    echo; [ $ok -eq 0 ] && echo "all checks passed" || echo "some checks failed"
-    exit $ok
-    ;;
-  local-model)
-    DIR="$ROOT/models"; mkdir -p "$DIR"
-    FILE="$DIR/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-    if [ -s "$FILE" ]; then
-      echo "already present: $FILE ($(du -h "$FILE" | cut -f1))"
+    if src=$(key_source DEEPSEEK_API_KEY deepseek_api_key); then
+      echo "deepseek key: set ($src)"
     else
-      echo "downloading Qwen3-4B-Instruct Q4_K_M (~2.5 GB) for offline translation"
-      curl -L --fail --progress-bar -C - -o "$FILE" \
-        "https://huggingface.co/lmstudio-community/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" || exit 1
-      echo "saved $FILE"
+      echo "deepseek key: not set — add it in extension Settings or $ROOT/.env"
     fi
+    if src=$(key_source WYZIE_API_KEY wyzie_api_key); then
+      echo "wyzie key: set ($src)"
+    else
+      echo "wyzie key: not set (optional, subtitle library lookup)"
+    fi
+    if src=$(key_source OPENROUTER_API_KEY openrouter_api_key); then
+      echo "openrouter key: set ($src)"
+    else
+      echo "openrouter key: not set (optional, cloud ASR)"
+    fi
+    echo
+    echo "Chrome extension (Load unpacked):"
+    echo "  $ROOT/extension"
+    echo
+    echo "Next steps:"
+    echo "  ./allsubs start"
+    echo "  ./allsubs demo"
+    echo "  ./allsubs token"
+    echo
+    if [ "$fail" -eq 0 ]; then
+      echo "setup complete"
+    else
+      echo "setup finished with problems above"
+    fi
+    exit "$fail"
+    ;;
+  model)
+    force=0
+    shift
+    for arg in "$@"; do
+      case "$arg" in
+        --force) force=1 ;;
+        -h|--help) echo "usage: $0 model [--force]"; exit 0 ;;
+        *) echo "model: unknown option: $arg"; exit 2 ;;
+      esac
+    done
+    download_model "$force" || exit 1
+    exit 0
+    ;;
+  token)
+    shift
+    if [ "${1:-}" = "--rotate" ]; then
+      if ! newtok="$(rotate_token)"; then
+        echo "token: failed to rotate $TOKEN_FILE"
+        exit 1
+      fi
+      echo "$newtok"
+      echo
+      echo "token rotated (saved 0600 to $TOKEN_FILE)"
+      echo "next: ./allsubs restart   # then update the token in extension Settings"
+      if [ -n "${ALLSUBS_TOKEN:-}" ]; then
+        echo "note: ALLSUBS_TOKEN is set in your environment and overrides the saved token" >&2
+      fi
+    elif [ -z "${1:-}" ]; then
+      if ! tok="$(ensure_token)"; then
+        echo "token: failed to read or create $TOKEN_FILE"
+        exit 1
+      fi
+      echo "$tok"
+      if [ -n "${ALLSUBS_TOKEN:-}" ]; then
+        echo "note: ALLSUBS_TOKEN is set in your environment and overrides the saved token" >&2
+      fi
+    else
+      echo "usage: $0 token [--rotate]"
+      exit 2
+    fi
+    exit 0
+    ;;
+  doctor)
+    json=0
+    shift
+    for arg in "$@"; do
+      case "$arg" in
+        --json) json=1 ;;
+        -h|--help) echo "usage: $0 doctor [--json]"; exit 0 ;;
+        *) echo "doctor: unknown option: $arg"; exit 2 ;;
+      esac
+    done
+    if ! command -v python3 >/dev/null 2>&1; then
+      if [ "$json" -eq 1 ]; then
+        printf '{"ok":false,"python":{"path":null,"version":null,"ok":false,"error":"python3 not found"}}\n'
+      else
+        echo "doctor: python3 not found — install Python >= 3.9 (xcode-select --install)"
+      fi
+      exit 1
+    fi
+    python3 - "$ROOT" "$HOME" "$PORT" "$json" <<'PY'
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import urllib.request
+
+root, home, port_s, json_flag = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+as_json = json_flag == "1"
+try:
+    port = int(port_s)
+except ValueError:
+    port = 8765
+MODEL_MIN_BYTES = 1400000000
+
+
+def run_capture(cmd, timeout=5):
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=timeout)
+        return proc.returncode, (proc.stdout or "")
+    except Exception as exc:
+        return -1, str(exc)
+
+
+def find_bin(name, extras=()):
+    found = shutil.which(name)
+    if found:
+        return found
+    for extra in extras:
+        extra = os.path.expanduser(extra)
+        if os.path.isfile(extra) and os.access(extra, os.X_OK):
+            return extra
+    return None
+
+
+def first_line(text):
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line:
+            return line[:160]
+    return None
+
+
+# --- OS / Python ---
+system = platform.system()
+release = platform.release()
+machine = platform.machine()
+macos_version = None
+if system == "Darwin" and shutil.which("sw_vers"):
+    rc, out = run_capture(["sw_vers", "-productVersion"], timeout=3)
+    if rc == 0 and out.strip():
+        macos_version = out.strip().splitlines()[0].strip()
+py_ver = platform.python_version()
+py_ok = sys.version_info >= (3, 9)
+python_info = {"path": sys.executable, "version": py_ver, "ok": py_ok}
+
+# --- Tools ---
+ffmpeg_path = find_bin("ffmpeg", ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"))
+ffmpeg_ver = None
+if ffmpeg_path:
+    _, out = run_capture([ffmpeg_path, "-version"], timeout=5)
+    ffmpeg_ver = first_line(out)
+ffprobe_path = find_bin("ffprobe", ("/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe"))
+ffprobe_ver = None
+if ffprobe_path:
+    _, out = run_capture([ffprobe_path, "-version"], timeout=5)
+    ffprobe_ver = first_line(out)
+whisper_path = find_bin("whisper-cli", ("/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"))
+ytdlp_path = find_bin("yt-dlp", ("/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp",
+                                 "~/Library/Python/3.9/bin/yt-dlp"))
+ytdlp_ver = None
+if ytdlp_path:
+    _, out = run_capture([ytdlp_path, "--version"], timeout=5)
+    ytdlp_ver = first_line(out)
+
+tools = {
+    "ffmpeg": {"path": ffmpeg_path, "version": ffmpeg_ver, "ok": bool(ffmpeg_path)},
+    "ffprobe": {"path": ffprobe_path, "version": ffprobe_ver, "ok": bool(ffprobe_path)},
+    "whisper_cli": {"path": whisper_path, "version": None, "ok": bool(whisper_path), "optional": True},
+    "yt_dlp": {"path": ytdlp_path, "version": ytdlp_ver, "ok": bool(ytdlp_path)},
+}
+
+# --- Whisper model (size + sanity only; never hashes 1.6 GB here) ---
+model_path = os.path.join(home, ".whisper-models", "ggml-large-v3-turbo.bin")
+model_exists = os.path.isfile(model_path)
+model_size = os.path.getsize(model_path) if model_exists else 0
+model_ok = bool(model_exists and model_size >= MODEL_MIN_BYTES)
+model_reason = None
+if not model_exists:
+    model_reason = "not downloaded (run ./allsubs model)"
+elif not model_ok:
+    model_reason = "file too small (%d bytes < %d); truncated or partial download" % (
+        model_size, MODEL_MIN_BYTES)
+model = {
+    "path": model_path, "exists": model_exists, "size_bytes": model_size,
+    "size_gb": round(model_size / 1e9, 2), "ok": model_ok, "reason": model_reason,
+}
+
+# --- YouTube transcript API ---
+try:
+    yta_ok = importlib.util.find_spec("youtube_transcript_api") is not None
+except Exception:
+    yta_ok = False
+
+
+# --- API keys: report source/status only, NEVER values ---
+def env_file_has(path, key):
+    try:
+        with open(path, "r", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                if k.strip() == key and v.strip().strip("\"'").strip():
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def key_status(env_name, cfg_key):
+    if (os.environ.get(env_name) or "").strip():
+        return {"set": True, "source": "environment"}
+    for path in (os.path.join(root, ".env"), os.path.join(home, ".hermes", ".env")):
+        if os.path.isfile(path) and env_file_has(path, env_name):
+            return {"set": True, "source": path}
+    cfg_path = os.path.join(home, ".allsubs", "config.json")
+    if os.path.isfile(cfg_path):
+        try:
+            with open(cfg_path) as fh:
+                cfg = json.load(fh)
+            if isinstance(cfg, dict) and str(cfg.get(cfg_key) or "").strip():
+                return {"set": True, "source": cfg_path}
+        except (OSError, ValueError):
+            pass
+    return {"set": False, "source": None}
+
+
+keys = {
+    "deepseek": key_status("DEEPSEEK_API_KEY", "deepseek_api_key"),
+    "wyzie": key_status("WYZIE_API_KEY", "wyzie_api_key"),
+    "openrouter": key_status("OPENROUTER_API_KEY", "openrouter_api_key"),
+}
+
+# --- Auth token file metadata (the token itself is never read here) ---
+token_file = os.path.join(home, ".allsubs", "auth.token")
+token_exists = os.path.isfile(token_file)
+token_perms = None
+perms_ok = None
+if token_exists:
+    try:
+        mode = stat.S_IMODE(os.stat(token_file).st_mode)
+        token_perms = format(mode, "03o")
+        perms_ok = (mode & 0o077) == 0
+    except OSError:
+        pass
+auth = {
+    "path": token_file, "exists": token_exists, "perms": token_perms,
+    "perms_ok": perms_ok, "env_override": bool((os.environ.get("ALLSUBS_TOKEN") or "").strip()),
+}
+
+# --- Engine health ---
+engine_url = "http://127.0.0.1:%d" % port
+engine_running = False
+engine_error = None
+health_raw = None
+try:
+    req = urllib.request.Request(engine_url + "/health", headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=1.5) as resp:
+        if resp.status == 200:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+            if isinstance(data, dict):
+                health_raw = data
+                engine_running = True
+except Exception as exc:
+    engine_error = str(exc)[:160]
+HEALTH_KEYS = ("ok", "version", "auth_required", "capabilities", "cache_mb", "jobs",
+               "ram_gb", "whisper", "model", "ytdlp", "deepseek_key", "wyzie_key",
+               "cloud_key", "local")
+health = None
+if health_raw is not None:
+    health = {k: health_raw.get(k) for k in HEALTH_KEYS if k in health_raw}
+engine = {"url": engine_url, "running": engine_running, "health": health, "error": engine_error}
+
+# --- Port owner ---
+listening = False
+owner_pid = None
+owner_proc = None
+if shutil.which("lsof"):
+    rc, out = run_capture(["lsof", "-nP", "-iTCP:%d" % port, "-sTCP:LISTEN", "-Fpc"], timeout=3)
+    if out.strip():
+        listening = True
+        for line in out.splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                owner_pid = int(line[1:])
+            elif line.startswith("c"):
+                owner_proc = line[1:]
+else:
+    import socket
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(0.5)
+    try:
+        sock.connect(("127.0.0.1", port))
+        listening = True
+    except OSError:
+        pass
+    finally:
+        sock.close()
+if engine_running:
+    port_owner = "allsubs"
+elif listening:
+    port_owner = "other"
+else:
+    port_owner = None
+port_info = {
+    "port": port, "listening": listening, "owner": port_owner,
+    "pid": owner_pid if port_owner == "other" else None,
+    "process": owner_proc if port_owner == "other" else None,
+}
+
+# --- Extension ---
+ext_dir = os.path.join(root, "extension")
+manifest_path = os.path.join(ext_dir, "manifest.json")
+ext = {"path": ext_dir, "manifest_path": manifest_path, "exists": False,
+       "version": None, "manifest_version": None, "name": None}
+if os.path.isfile(manifest_path):
+    try:
+        with open(manifest_path) as fh:
+            manifest = json.load(fh)
+        ext["exists"] = True
+        ext["version"] = manifest.get("version")
+        ext["manifest_version"] = manifest.get("manifest_version")
+        ext["name"] = manifest.get("name")
+    except (OSError, ValueError):
+        ext["exists"] = True
+
+# --- LaunchAgent service ---
+service = {
+    "supported": system == "Darwin", "label": "io.allsubs.engine",
+    "plist": os.path.join(home, "Library", "LaunchAgents", "io.allsubs.engine.plist"),
+    "installed": False, "loaded": False, "running": False, "pid": None,
+}
+if service["supported"]:
+    service["installed"] = os.path.isfile(service["plist"])
+    rc, out = run_capture(["launchctl", "print", "gui/%d/io.allsubs.engine" % os.getuid()], timeout=3)
+    if rc == 0:
+        service["loaded"] = True
+        if re.search(r"state\s*=\s*running", out):
+            service["running"] = True
+        match = re.search(r"\bpid\s*=\s*(\d+)", out)
+        if match:
+            service["pid"] = int(match.group(1))
+            service["running"] = True
+    else:
+        rc2, out2 = run_capture(["launchctl", "list"], timeout=3)
+        if rc2 == 0 and "io.allsubs.engine" in out2:
+            service["loaded"] = True
+
+
+# --- Cache sizes ---
+def dir_stats(path):
+    total = 0
+    files = 0
+    if not os.path.isdir(path):
+        return total, files
+    for base, _dirs, names in os.walk(path):
+        for name in names:
+            try:
+                st = os.stat(os.path.join(base, name))
+                total += st.st_size
+                files += 1
+            except OSError:
+                pass
+    return total, files
+
+
+cache_dir = os.path.join(home, ".allsubs", "cache")
+jobs_dir = os.path.join(home, ".allsubs", "jobs")
+cache_bytes, _cache_files = dir_stats(cache_dir)
+media_bytes, _media_files = dir_stats(os.path.join(cache_dir, "media"))
+jobs_bytes, jobs_files = dir_stats(jobs_dir)
+cache = {
+    "path": cache_dir, "size_bytes": cache_bytes,
+    "size_mb": round(cache_bytes / 1048576.0, 2),
+    "media_mb": round(media_bytes / 1048576.0, 2),
+    "jobs_mb": round(jobs_bytes / 1048576.0, 2),
+    "jobs_dir": jobs_dir, "jobs_count": jobs_files,
+}
+
+# --- Capabilities + verdict ---
+capabilities = {
+    "retrieval": bool(tools["yt_dlp"]["ok"] and tools["ffmpeg"]["ok"]),
+    "library": bool(keys["wyzie"]["set"]),
+    "translation_cloud": bool(keys["deepseek"]["set"]),
+    "asr_cloud": bool(keys["openrouter"]["set"]),
+    "asr_local": bool(tools["whisper_cli"]["ok"] and model["ok"]),
+    "youtube_captions": bool(yta_ok),
+    "engine": bool(engine_running),
+    "extension": bool(ext["exists"]),
+    "autostart": bool(service["loaded"]),
+}
+problems = []
+warnings = []
+if not py_ok:
+    problems.append("python >= 3.9 required (found %s)" % py_ver)
+if not tools["ffmpeg"]["ok"]:
+    problems.append("ffmpeg missing (run ./allsubs setup)")
+if not tools["ffprobe"]["ok"]:
+    problems.append("ffprobe missing (install ffmpeg)")
+if not tools["yt_dlp"]["ok"]:
+    problems.append("yt-dlp missing (run ./allsubs setup)")
+if not ext["exists"]:
+    problems.append("extension/manifest.json missing at %s" % manifest_path)
+if port_owner == "other":
+    problems.append("port %d is held by another process%s" % (
+        port, " (%s pid %s)" % (owner_proc or "?", owner_pid) if owner_pid else ""))
+if not tools["whisper_cli"]["ok"]:
+    warnings.append("whisper-cli missing (local ASR unavailable; retrieval/cloud still work)")
+if not model["ok"]:
+    warnings.append("whisper model unavailable: %s" % (model["reason"] or "missing"))
+if not yta_ok:
+    warnings.append("youtube-transcript-api not installed (YouTube captions unavailable)")
+if not keys["deepseek"]["set"]:
+    warnings.append("DEEPSEEK_API_KEY not set (cloud translation unavailable)")
+if not engine_running:
+    warnings.append("engine offline (run ./allsubs start)")
+if not auth["exists"] and not auth["env_override"]:
+    warnings.append("auth token file not created yet (run ./allsubs token)")
+if auth["exists"] and auth["perms_ok"] is False:
+    warnings.append("auth token file permissions are %s (expected 600)" % auth["perms"])
+if not service["loaded"]:
+    warnings.append("LaunchAgent not loaded (optional: ./allsubs service install)")
+ok = len(problems) == 0
+
+report = {
+    "ok": ok,
+    "os": {"system": system, "release": release, "arch": machine, "macos_version": macos_version},
+    "python": python_info,
+    "tools": tools,
+    "model": model,
+    "youtube_transcript_api": {"ok": yta_ok},
+    "keys": keys,
+    "auth": auth,
+    "engine": engine,
+    "port": port_info,
+    "extension": ext,
+    "service": service,
+    "cache": cache,
+    "capabilities": capabilities,
+    "problems": problems,
+    "warnings": warnings,
+}
+
+if as_json:
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    sys.exit(0 if ok else 1)
+
+
+def src_or_not_set(key_info):
+    if key_info["set"]:
+        return "set (%s)" % key_info["source"]
+    return "not set"
+
+
+def cap(flag):
+    return "ready" if flag else "optional"
+
+
+version = ext.get("version") or "?"
+print("All Subs %s - Capability Matrix" % version)
+print()
+rows = [
+    ("Retrieval (native)", "ready" if capabilities["retrieval"] else "missing",
+     "yt-dlp + ffmpeg" if capabilities["retrieval"] else "install yt-dlp and ffmpeg"),
+    ("Subtitle library", cap(capabilities["library"]),
+     "WYZIE_API_KEY (%s)" % src_or_not_set(keys["wyzie"])),
+    ("Cloud translation", cap(capabilities["translation_cloud"]),
+     "DEEPSEEK_API_KEY (%s)" % src_or_not_set(keys["deepseek"])),
+    ("Cloud ASR", cap(capabilities["asr_cloud"]),
+     "OPENROUTER_API_KEY (%s)" % src_or_not_set(keys["openrouter"])),
+    ("Local ASR (whisper)", "ready" if capabilities["asr_local"] else "optional",
+     ("whisper-cli + %.2f GB model" % model["size_gb"]) if capabilities["asr_local"] else
+     ("whisper-cli: %s; model: %s" % (
+         "present" if tools["whisper_cli"]["ok"] else "missing",
+         "ok" if model["ok"] else (model["reason"] or "missing")))),
+    ("YouTube captions", "ready" if yta_ok else "optional",
+     "youtube-transcript-api present" if yta_ok else "youtube-transcript-api missing"),
+    ("Engine", "running" if engine_running else "offline",
+     "%s%s" % (engine_url,
+               " (v%s)" % health.get("version") if health and health.get("version") else "")),
+    ("Extension", "present" if ext["exists"] else "missing",
+     "%s (v%s)" % (ext["path"], version)),
+    ("Auto-start service", "loaded" if service["loaded"] else ("not loaded" if service["supported"] else "n/a"),
+     "io.allsubs.engine" + ("" if service["supported"] else " (macOS only)")),
+    ("Auth token",
+     "ok" if (auth["exists"] and auth["perms_ok"] is not False) else ("env override" if auth["env_override"] else "missing"),
+     "%s%s" % (auth["path"], " (perms %s)" % auth["perms"] if auth["perms"] else "")),
+    ("Cache", "%.2f MB" % cache["size_mb"],
+     "media %.2f MB, jobs %.2f MB" % (cache["media_mb"], cache["jobs_mb"])),
+]
+print("%-22s %-11s %s" % ("CAPABILITY", "STATUS", "DETAIL"))
+print("%-22s %-11s %s" % ("-" * 22, "-" * 11, "-" * 44))
+for name, status_text, detail in rows:
+    print("%-22s %-11s %s" % (name, status_text, detail))
+print()
+if problems:
+    print("Problems:")
+    for item in problems:
+        print("  - %s" % item)
+if warnings:
+    print("Warnings:")
+    for item in warnings:
+        print("  - %s" % item)
+if problems or warnings:
+    print()
+
+os_bits = "%s %s %s" % (system, release, machine)
+if macos_version:
+    os_bits += " (macOS %s)" % macos_version
+service_bits = "n/a (macOS only)" if not service["supported"] else (
+    ("loaded" + (", running pid %s" % service["pid"] if service["running"] and service["pid"] else
+                 (", running" if service["running"] else ", stopped")))
+    if service["loaded"] else ("installed, not loaded" if service["installed"] else "not installed"))
+if port_owner == "allsubs":
+    port_bits = "owner=allsubs"
+elif port_owner == "other":
+    port_bits = "owner=other" + (" process=%s pid=%s" % (owner_proc or "?", owner_pid) if owner_pid else "")
+else:
+    port_bits = "free"
+diag = [
+    "allsubs doctor (extension %s)" % version,
+    "ok: %s" % ("yes" if ok else "no"),
+    "os: %s" % os_bits,
+    "python: %s (%s) %s" % (py_ver, sys.executable, "ok" if py_ok else "FAIL"),
+]
+for name in ("ffmpeg", "ffprobe", "whisper_cli", "yt_dlp"):
+    info = tools[name]
+    diag.append("%s: %s%s" % (name.replace("_", "-"), "ok" if info["ok"] else "missing",
+                              " (%s)" % info["path"] if info["path"] else ""))
+diag.append("model: %s (%s)" % ("ok %.2f GB" % model["size_gb"] if model["ok"] else "unavailable",
+                                model["path"]))
+diag.append("youtube-transcript-api: %s" % ("present" if yta_ok else "missing"))
+diag.append("keys: deepseek=%s wyzie=%s openrouter=%s" % (
+    keys["deepseek"]["source"] or "unset",
+    keys["wyzie"]["source"] or "unset",
+    keys["openrouter"]["source"] or "unset"))
+diag.append("auth_token: %s perms=%s env_override=%s" % (
+    "present" if auth["exists"] else "missing",
+    auth["perms"] or "n/a", "yes" if auth["env_override"] else "no"))
+diag.append("engine: %s %s" % ("running" if engine_running else "offline", engine_url))
+diag.append("port: %d %s" % (port, port_bits))
+diag.append("extension: %s v%s (%s)" % (
+    "present" if ext["exists"] else "missing", version, ext_dir))
+diag.append("service: %s (io.allsubs.engine)" % service_bits)
+diag.append("cache: %.2f MB (media %.2f MB, jobs %.2f MB)" % (
+    cache["size_mb"], cache["media_mb"], cache["jobs_mb"]))
+diag.append("capabilities: " + " ".join("%s=%s" % (k, "yes" if v else "no")
+                                        for k, v in capabilities.items()))
+diag.append("problems: %d, warnings: %d" % (len(problems), len(warnings)))
+print("Paste-able diagnostic summary (contains no API keys or tokens):")
+print("----- BEGIN ALLSUBS DIAGNOSTIC -----")
+for line in diag:
+    print(line)
+print("----- END ALLSUBS DIAGNOSTIC -----")
+print()
+if ok:
+    print("all core checks passed")
+else:
+    print("some core checks failed (see Problems above)")
+sys.exit(0 if ok else 1)
+PY
+    exit $?
+    ;;
+  start)
+    do_start
+    exit $?
+    ;;
+  stop)
+    do_stop
+    exit $?
+    ;;
+  restart)
+    do_stop
+    do_start
+    exit $?
+    ;;
+  status)
+    json_mode=0
+    if [ "${2:-}" = "--json" ]; then
+      json_mode=1
+    fi
+    if [ "$json_mode" = "1" ]; then
+      if ! curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health"; then
+        printf '{"ok":false,"running":false,"error":"engine offline at http://127.0.0.1:%s"}\n' "$PORT"
+        exit 1
+      fi
+      echo
+      exit 0
+    fi
+    if ! health_json="$(curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null)"; then
+      echo "engine offline (http://127.0.0.1:$PORT) — run ./allsubs start"
+      exit 1
+    fi
+    HEALTH_JSON="$health_json" python3 - "$PORT" <<'PY'
+import json
+import os
+import sys
+
+port = sys.argv[1]
+try:
+    data = json.loads(os.environ.get("HEALTH_JSON") or "{}")
+except Exception:
+    print("engine: unhealthy (invalid /health response)")
+    sys.exit(1)
+
+
+def flag(name):
+    return "yes" if data.get(name) else "no"
+
+
+print("engine: running (http://127.0.0.1:%s)" % port)
+print("version: %s" % data.get("version", "?"))
+print("auth_required: %s" % flag("auth_required"))
+print("jobs: %s" % data.get("jobs", 0))
+if "cache_mb" in data:
+    print("cache_mb: %s" % data.get("cache_mb"))
+if "ram_gb" in data:
+    print("ram_gb: %s" % data.get("ram_gb"))
+print("whisper: %s  model: %s  yt-dlp: %s" % (
+    flag("whisper"), flag("model"), flag("ytdlp")))
+print("keys: deepseek=%s wyzie=%s openrouter=%s" % (
+    flag("deepseek_key"), flag("wyzie_key"), flag("cloud_key")))
+PY
+    exit $?
+    ;;
+  logs)
+    N="${2:-40}"
+    case "$N" in
+      ''|*[!0-9]*) echo "logs: line count must be a number (got: $N)"; exit 2 ;;
+    esac
+    if [ ! -f "$LOG" ]; then
+      echo "logs: no log file yet at $LOG"
+      exit 1
+    fi
+    tail -n "$N" "$LOG"
+    exit $?
+    ;;
+  service)
+    sub="${2:-status}"
+    if [ "$(uname -s)" != "Darwin" ]; then
+      echo "service: macOS LaunchAgents are only available on macOS (detected $(uname -s))."
+      echo "On Linux, run ./allsubs start or create a systemd user service."
+      exit 0
+    fi
+    case "$sub" in
+      install) service_install ;;
+      uninstall) service_uninstall ;;
+      status) service_status ;;
+      *) echo "usage: $0 service install|uninstall|status"; exit 2 ;;
+    esac
+    exit $?
+    ;;
+  demo)
+    shift
+    exec python3 "$ROOT/test/demo.py" "$@"
+    ;;
+  caption)
+    shift
+    if [ "$#" -eq 0 ]; then
+      echo "usage: $0 caption <media> [--target en] [--limit N] [--title T] [--out FILE] [--json FILE]"
+      exit 2
+    fi
+    if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+      echo "usage: $0 caption <media> [--target en] [--limit N] [--title T] [--out FILE] [--json FILE]"
+      exit 0
+    fi
+    if [ ! -f "$1" ]; then
+      echo "caption: media file not found: $1"
+      exit 1
+    fi
+    exec python3 "$ROOT/engine/creator.py" "$@"
     ;;
   test)
-    python3 -m py_compile "$ROOT"/engine/*.py && python3 "$ROOT/test/test_units.py"
+    do_test
+    exit $?
     ;;
   clean)
-    removed=0
-    for d in "$HOME/.allsubs/jobs"/*_work; do
-      [ -d "$d" ] || continue
-      rm -rf "$d"
-      removed=$((removed + 1))
-    done
-    echo "removed $removed temporary job workdir(s)"
-    if [ -d "$HOME/.allsubs/cache" ]; then
-      echo "cache size: $(du -sh "$HOME/.allsubs/cache" | cut -f1) ($HOME/.allsubs/cache)"
+    removed_work=0
+    removed_part=0
+    if [ -d "$HOME/.allsubs/jobs" ]; then
+      for d in "$HOME/.allsubs/jobs"/*_work; do
+        [ -d "$d" ] || continue
+        if rm -rf "$d"; then
+          removed_work=$((removed_work + 1))
+        fi
+      done
     fi
-    ;;
-  handoff)
-    DIR="$ROOT/dist"; mkdir -p "$DIR"
-    PARENT="$(dirname "$ROOT")"; NAME="$(basename "$ROOT")"
-    TMP="$(mktemp -d)/AllSubs-src.tgz"
-    (cd "$PARENT" && tar czf "$TMP" \
-       --exclude="$NAME/media" --exclude="$NAME/models" --exclude="$NAME/dist" \
-       --exclude='__pycache__' --exclude='.DS_Store' \
-       --exclude="$NAME/test/*.png" --exclude="$NAME/.engine.pid" \
-       --exclude="$NAME/.env" "$NAME") || exit 1
-    mv "$TMP" "$DIR/AllSubs-src.tgz"
-    IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
-    if [ -z "$IP" ]; then echo "no LAN address found (not on Wi-Fi?)"; exit 1; fi
-    TOKEN=$(python3 -c "import secrets;print(secrets.token_urlsafe(9))")
-    PORT="${ALLSUBS_HANDOFF_PORT:-8790}"
-    echo "On the other Mac, run:"
-    echo
-    echo "  curl -fsSL http://$IP:$PORT/$TOKEN/install.sh | bash"
-    echo
-    echo "one-shot: dies in 15 min, serves only the installer and the archive (Ctrl-C to stop)"
-    exec python3 "$ROOT/engine/handoff.py" "$ROOT" "$TOKEN" "$PORT" 900
+    for base in "$HOME/.allsubs" "$HOME/.whisper-models" "$ROOT/models"; do
+      [ -d "$base" ] || continue
+      while IFS= read -r -d '' f; do
+        if rm -f "$f"; then
+          removed_part=$((removed_part + 1))
+        fi
+      done < <(find "$base" -type f -name '*.part' -print0 2>/dev/null)
+    done
+    if [ -d "$HOME/.allsubs/cache/media" ]; then
+      media_size="$(du -sh "$HOME/.allsubs/cache/media" 2>/dev/null | cut -f1)"
+    else
+      media_size="0B"
+    fi
+    if [ -d "$HOME/.allsubs/jobs" ]; then
+      jobs_size="$(du -sh "$HOME/.allsubs/jobs" 2>/dev/null | cut -f1)"
+    else
+      jobs_size="0B"
+    fi
+    if [ -d "$HOME/.allsubs/cache" ]; then
+      cache_size="$(du -sh "$HOME/.allsubs/cache" 2>/dev/null | cut -f1)"
+    else
+      cache_size="0B"
+    fi
+    echo "removed $removed_work temporary job workdir(s)"
+    echo "removed $removed_part partial download(s) (*.part)"
+    echo "media cache: $media_size ($HOME/.allsubs/cache/media)"
+    echo "job cache:   $jobs_size ($HOME/.allsubs/jobs)"
+    echo "total cache: $cache_size ($HOME/.allsubs/cache)"
+    exit 0
     ;;
   package)
-    VER=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['version'])" "$ROOT/extension/manifest.json")
-    OUT="$ROOT/dist"; mkdir -p "$OUT"
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "package: python3 required"
+      exit 1
+    fi
+    if ! command -v zip >/dev/null 2>&1; then
+      echo "package: zip not found"
+      exit 1
+    fi
+    VER="$(python3 - "$ROOT/extension/manifest.json" <<'PY'
+import json
+import sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        print(json.load(fh)["version"])
+except Exception as exc:
+    print("package: cannot read version from extension/manifest.json: %s" % exc, file=sys.stderr)
+    sys.exit(1)
+PY
+)" || { echo "package: failed to read version from extension/manifest.json"; exit 1; }
+    if [ -z "$VER" ]; then
+      echo "package: empty version in extension/manifest.json"
+      exit 1
+    fi
+    OUT="$ROOT/dist"
+    mkdir -p "$OUT" || { echo "package: failed to create $OUT"; exit 1; }
     rm -f "$OUT/AllSubs-$VER.zip" "$OUT/AllSubs-extension-$VER.zip" "$OUT/SHA256SUMS.txt"
-    TMP="$(mktemp -d)"
+    TMP="$(mktemp -d)" || { echo "package: mktemp failed"; exit 1; }
     trap 'rm -rf "$TMP"' EXIT
-
-    # 1. Full source release bundle (clean, curated — no internal review notes or dev scripts)
     STAGE="$TMP/AllSubs-$VER"
-    mkdir -p "$STAGE/engine" "$STAGE/extension" "$STAGE/test"
-    cp "$ROOT/allsubs" "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/.env.example" "$STAGE/"
-    chmod +x "$STAGE/allsubs"
-    rsync -a --exclude='__pycache__' --exclude='*.pyc' --exclude='.DS_Store' \
-      "$ROOT/engine/" "$STAGE/engine/"
-    rsync -a --exclude='.DS_Store' --exclude='Thumbs.db' \
-      "$ROOT/extension/" "$STAGE/extension/"
-    for f in test_units.py player.html serve.py blank.html; do
-      [ -f "$ROOT/test/$f" ] && cp "$ROOT/test/$f" "$STAGE/test/"
+    mkdir -p "$STAGE/engine" "$STAGE/extension" "$STAGE/test" "$STAGE/packaging" "$STAGE/docs"
+
+    for f in allsubs README.md LICENSE .env.example; do
+      if [ ! -f "$ROOT/$f" ]; then
+        echo "package: required file missing: $f"
+        exit 1
+      fi
+      cp "$ROOT/$f" "$STAGE/" || { echo "package: failed to copy $f"; exit 1; }
     done
-    (cd "$TMP" && zip -qr "$OUT/AllSubs-$VER.zip" "AllSubs-$VER")
+    chmod +x "$STAGE/allsubs"
 
-    # 2. Chrome Web Store upload bundle (extension/ contents only at zip root)
-    (cd "$STAGE/extension" && zip -qr "$OUT/AllSubs-extension-$VER.zip" .)
+    copy_tree_clean "$ROOT/engine" "$STAGE/engine" || { echo "package: failed to copy engine/"; exit 1; }
+    copy_tree_clean "$ROOT/extension" "$STAGE/extension" || { echo "package: failed to copy extension/"; exit 1; }
 
-    # 3. Release checksums
-    (cd "$OUT" && shasum -a 256 "AllSubs-$VER.zip" "AllSubs-extension-$VER.zip" > SHA256SUMS.txt)
+    for f in test_units.py test_overlay.mjs demo.py player.html serve.py blank.html; do
+      if [ -f "$ROOT/test/$f" ]; then
+        cp "$ROOT/test/$f" "$STAGE/test/" || { echo "package: failed to copy test/$f"; exit 1; }
+      fi
+    done
+    if [ -f "$ROOT/docs/index.html" ]; then
+      cp "$ROOT/docs/index.html" "$STAGE/docs/" || { echo "package: failed to copy docs/index.html"; exit 1; }
+    else
+      echo "package: missing docs/index.html"
+      exit 1
+    fi
+    if [ -f "$ROOT/docs/demo.html" ]; then
+      cp "$ROOT/docs/demo.html" "$STAGE/docs/" || { echo "package: failed to copy docs/demo.html"; exit 1; }
+    fi
+    for f in packaging/allsubs.rb packaging/io.allsubs.engine.plist.tmpl; do
+      if [ ! -f "$ROOT/$f" ]; then
+        echo "package: missing $f"
+        exit 1
+      fi
+      cp "$ROOT/$f" "$STAGE/packaging/" || { echo "package: failed to copy $f"; exit 1; }
+    done
 
+    # Defensive cleanup (in case rsync was unavailable), then assert clean.
+    find "$STAGE" -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
+    find "$STAGE" -type f \( -name '.env' -o -name '.DS_Store' -o -name '*.pyc' -o -name '*.pid' -o -name 'auth.token' -o -name 'CHROMEWEBSTORE.md' -o -name 'review-*.md' -o -name '*.part' \) -exec rm -f {} + 2>/dev/null || true
+
+    for f in allsubs README.md LICENSE .env.example engine/server.py engine/captions.py \
+             extension/manifest.json extension/overlay.js packaging/allsubs.rb \
+             packaging/io.allsubs.engine.plist.tmpl test/test_units.py test/demo.py \
+             test/player.html test/serve.py docs/index.html; do
+      if [ ! -f "$STAGE/$f" ]; then
+        echo "package: staged release missing $f"
+        exit 1
+      fi
+    done
+    assert_clean_stage "$STAGE" || { echo "package: release stage contains forbidden files"; exit 1; }
+
+    (cd "$TMP" && zip -qr "$OUT/AllSubs-$VER.zip" "AllSubs-$VER") || {
+      echo "package: failed to create source zip"
+      exit 1
+    }
+    (cd "$STAGE/extension" && zip -qr "$OUT/AllSubs-extension-$VER.zip" .) || {
+      echo "package: failed to create extension zip"
+      exit 1
+    }
+    if command -v shasum >/dev/null 2>&1; then
+      (cd "$OUT" && shasum -a 256 "AllSubs-$VER.zip" "AllSubs-extension-$VER.zip" > SHA256SUMS.txt) || {
+        echo "package: failed to generate SHA256SUMS.txt"
+        exit 1
+      }
+    elif command -v sha256sum >/dev/null 2>&1; then
+      (cd "$OUT" && sha256sum "AllSubs-$VER.zip" "AllSubs-extension-$VER.zip" > SHA256SUMS.txt) || {
+        echo "package: failed to generate SHA256SUMS.txt"
+        exit 1
+      }
+    else
+      echo "package: neither shasum nor sha256sum found"
+      exit 1
+    fi
     echo "built release artefacts in $OUT:"
     ls -lh "$OUT/AllSubs-$VER.zip" "$OUT/AllSubs-extension-$VER.zip" "$OUT/SHA256SUMS.txt"
     cat "$OUT/SHA256SUMS.txt"
+    exit 0
     ;;
-  start)
-    if running; then echo "engine already running (pid $(cat "$PIDFILE"))"; exit 0; fi
-    if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-      if ! curl -fsS "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"version"'; then
-        echo "port $PORT is held by another process:"
-        lsof -nP -iTCP:"$PORT" -sTCP:LISTEN
-        echo "stop that process (or run with ALLSUBS_PORT=...) and retry"
-        exit 1
-      fi
+  local-model)
+    DIR="$ROOT/models"
+    mkdir -p "$DIR" || { echo "local-model: failed to create $DIR"; exit 1; }
+    FILE="$DIR/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    URL="https://huggingface.co/lmstudio-community/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    if [ -s "$FILE" ]; then
+      echo "already present: $FILE ($(du -h "$FILE" | cut -f1))"
+      exit 0
     fi
-    nohup env -u PYTHONPATH -u PYTHONHOME python3 "$ROOT/engine/server.py" >>"$LOG" 2>&1 &
-    echo $! > "$PIDFILE"
-    for i in $(seq 1 30); do
-      if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-        echo "engine up on http://127.0.0.1:$PORT (pid $(cat "$PIDFILE"))"
-        exit 0
-      fi
-      sleep 0.3
-    done
-    echo "engine failed to start; tail of log:"; tail -20 "$LOG"; exit 1
+    echo "downloading Qwen3-4B-Instruct Q4_K_M (~2.5 GB) for offline translation"
+    if ! curl -L --fail --progress-bar -C - -o "$FILE.part" "$URL"; then
+      echo "local-model: download failed (partial kept at $FILE.part)"
+      exit 1
+    fi
+    sz="$(file_size "$FILE.part")"
+    if [ "${sz:-0}" -lt 1000000000 ]; then
+      echo "local-model: downloaded file too small ($sz bytes); refusing to install"
+      rm -f "$FILE.part"
+      exit 1
+    fi
+    if ! mv -f "$FILE.part" "$FILE"; then
+      echo "local-model: failed to move download into place"
+      exit 1
+    fi
+    echo "saved $FILE ($(du -h "$FILE" | cut -f1))"
+    exit 0
     ;;
-  stop)
-    if running; then kill "$(cat "$PIDFILE")"; rm -f "$PIDFILE"; echo "stopped"; else echo "not running"; fi
+  handoff)
+    echo "handoff: deprecated in v0.5.0 — use ./allsubs package, ./allsubs token and ./allsubs demo"
+    exit 2
     ;;
-  status)
-    curl -fsS "http://127.0.0.1:$PORT/health" && echo || echo "engine offline"
-    ;;
-  logs)
-    tail -n "${2:-40}" "$LOG"
+  help|-h|--help)
+    usage
+    exit 0
     ;;
   *)
-    echo "usage: $0 setup [--lite]|model|doctor|start|stop|status|logs|test|clean|package|local-model|handoff"; exit 2
+    if [ "$#" -gt 0 ] && [ "${1:-}" != "status" ]; then
+      echo "allsubs: unknown command: $1" >&2
+    fi
+    usage >&2
+    exit 2
     ;;
 esac

@@ -2,73 +2,513 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>All Subs — local player harness</title>
 <style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
   body { margin: 0; background: #07080a; color: #dfe6ee;
-         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  header { padding: 12px 18px; border-bottom: 1px solid #ffffff14; display: flex; gap: 14px; align-items: center; }
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  header { padding: 12px 18px; border-bottom: 1px solid #ffffff14; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   header b { letter-spacing: .04em; font-size: 12px; text-transform: uppercase; color: #fff; }
   #status { color: #9aa4b2; font-size: 12px; }
-  .stage { max-width: 1200px; margin: 18px auto; padding: 0 18px; }
+  .grow { flex: 1; }
+  .source-badge { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #ffd479;
+                  border: 1px solid #ffd47944; border-radius: 4px; padding: 1px 6px; }
+  .stage { max-width: 1180px; margin: 18px auto; padding: 0 18px; }
+  .video-wrap { position: relative; }
   video { width: 100%; background: #000; border-radius: 8px; display: block; }
-  .bar { height: 3px; background: #1a1f27; border-radius: 2px; margin-top: 10px; overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; background: #43d98b; transition: width .3s; }
+  .bar { height: 4px; background: #1a1f27; border-radius: 2px; margin-top: 10px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #43d98b; transition: width .12s linear; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px;
+             padding: 9px 11px; background: #0d1117; border: 1px solid #ffffff12; border-radius: 8px; }
+  .ctl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #a7b0bd; }
+  .ctl.group { gap: 4px; }
+  select, button, .file { font: inherit; font-size: 12px; color: #dfe6ee; background: #151b23;
+                          border: 1px solid #ffffff1c; border-radius: 5px; padding: 3px 7px; cursor: pointer; }
+  button:hover, select:hover, .file:hover { background: #1d2531; border-color: #ffffff30; }
+  button:active { transform: translateY(1px); }
+  #offsetVal { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; color: #9aa4b2; }
+  .file { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
+  .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  .counter { font-size: 12px; font-variant-numeric: tabular-nums; color: #ffd479; white-space: nowrap; }
+  .jobline { display: flex; gap: 10px; align-items: center; margin-top: 7px; font-size: 11px; color: #6b7280; }
+  .jobbar { flex: 1; height: 2px; background: #151b23; border-radius: 1px; overflow: hidden; display: inline-block; }
+  .jobbar i { display: block; height: 100%; width: 0; background: #4b7bec; transition: width .3s; }
+  .transcript-wrap { margin-top: 14px; background: #0b0e13; border: 1px solid #ffffff10; border-radius: 8px; overflow: hidden; }
+  .transcript-head { padding: 8px 11px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #8b95a3;
+                     border-bottom: 1px solid #ffffff0d; }
+  .muted { text-transform: none; letter-spacing: 0; color: #5c6675; }
+  .transcript { list-style: none; margin: 0; padding: 4px; max-height: 230px; overflow-y: auto; }
+  .cue-row { display: flex; width: 100%; gap: 10px; align-items: baseline; text-align: left; background: transparent;
+             border: 0; border-radius: 5px; padding: 5px 7px; cursor: pointer; color: inherit; }
+  .cue-row:hover { background: #ffffff0a; }
+  .cue-row.active { background: #ffd47918; }
+  .cue-time { font-size: 11px; color: #6b7280; font-variant-numeric: tabular-nums; min-width: 38px; }
+  .cue-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .cue-src { font-size: 11px; color: #ffd479; }
+  .cue-dst { font-size: 12px; color: #e8edf4; }
+  .cue-empty { padding: 8px; color: #5c6675; font-size: 12px; }
   p.hint { color: #6b7280; font-size: 12px; }
+  p.hint code { color: #9aa4b2; }
+  @media (max-width: 640px) {
+    .stage { padding: 0 10px; margin: 10px auto; }
+    .toolbar { gap: 8px; }
+  }
 </style>
 </head>
 <body>
-<header><b>All Subs</b><span id="status">loading…</span></header>
+<header>
+  <b>All Subs</b>
+  <span id="status">loading…</span>
+  <span class="grow"></span>
+  <span id="sourceBadge" class="source-badge" hidden></span>
+</header>
 <div class="stage">
-  <video id="v" controls autoplay muted playsinline></video>
-  <div class="bar"><i id="bar"></i></div>
-  <p class="hint">Local harness: plays a media file and renders cues through the same
-  overlay module the extension injects. Add <code>?job=&lt;id&gt;</code> and
-  <code>?src=&lt;path or url&gt;</code>.</p>
+  <div class="video-wrap">
+    <video id="v" controls autoplay muted playsinline></video>
+  </div>
+  <div class="bar" title="playback progress"><i id="bar"></i></div>
+
+  <div class="toolbar" role="toolbar" aria-label="Caption controls">
+    <label class="ctl"><input type="checkbox" id="bilingual" checked> Bilingual</label>
+    <label class="ctl">Style
+      <select id="styleSel">
+        <option value="pill">Pill</option>
+        <option value="outline">Outline</option>
+        <option value="box">Box</option>
+      </select>
+    </label>
+    <span class="ctl group">Offset
+      <button type="button" id="offMinus" title="Shift captions 0.1s earlier">−0.1s</button>
+      <span id="offsetVal">0.0s</span>
+      <button type="button" id="offPlus" title="Shift captions 0.1s later">+0.1s</button>
+      <button type="button" id="offReset" title="Reset offset">0s</button>
+    </span>
+    <label class="ctl file">Import .srt / .vtt
+      <input type="file" id="fileInput" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain">
+    </label>
+    <span class="grow"></span>
+    <span id="cueCounter" class="counter">Cue 0 / 0</span>
+  </div>
+
+  <div class="jobline">
+    <span id="jobStage">job: —</span>
+    <span class="jobbar"><i id="jobbar"></i></span>
+  </div>
+
+  <section class="transcript-wrap">
+    <div class="transcript-head">Transcript <span class="muted">(click a line to seek)</span></div>
+    <ol id="transcript" class="transcript"></ol>
+  </section>
+
+  <p class="hint">Local harness: plays a media file and renders cues through the same overlay
+  module the extension injects. Add <code>?job=&lt;id&gt;</code>, <code>?src=&lt;path or url&gt;</code>,
+  <code>?backend=http://127.0.0.1:8765</code>, optionally <code>?vtt=&lt;path&gt;</code>.
+  The pairing token lives only in the URL fragment (<code>#token=...</code>) and is sent as
+  an <code>Authorization: Bearer</code> header — never in a query string.</p>
 </div>
 <script src="../extension/overlay.js"></script>
 <script>
 (function () {
+  'use strict';
+
   const params = new URLSearchParams(location.search);
   const job = params.get('job') || '';
   const src = params.get('src') || '';
-  const backend = params.get('backend') || 'http://127.0.0.1:8765';
+  const backend = (params.get('backend') || 'http://127.0.0.1:8765').replace(/\/+$/, '');
+  const vttParam = params.get('vtt') || '';
+  const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const token = hashParams.get('token') || '';
+
   const v = document.getElementById('v');
   const statusEl = document.getElementById('status');
   const bar = document.getElementById('bar');
+  const jobbar = document.getElementById('jobbar');
+  const jobStage = document.getElementById('jobStage');
+  const cueCounter = document.getElementById('cueCounter');
+  const sourceBadge = document.getElementById('sourceBadge');
+  const transcriptEl = document.getElementById('transcript');
+  const bilingualEl = document.getElementById('bilingual');
+  const styleEl = document.getElementById('styleSel');
+  const offsetVal = document.getElementById('offsetVal');
+  const fileInput = document.getElementById('fileInput');
+
   if (src) v.src = src;
   const startAt = parseFloat(params.get('t') || '0') || 0;
-
-  const fx = window.AllSubsOverlay.mount(v);
-
   if (startAt) {
     const seek = function () { try { v.currentTime = startAt; v.pause(); } catch (e) {} };
     if (v.readyState >= 1) seek();
     else v.addEventListener('loadedmetadata', seek, { once: true });
   }
-  fx.setBilingual(true);
+
+  const fx = (window.AllSubsOverlay && typeof window.AllSubsOverlay.mount === 'function')
+    ? window.AllSubsOverlay.mount(v) : null;
+  if (fx && typeof fx.setBilingual === 'function') fx.setBilingual(true);
+  function applyStyle() {
+    if (fx && typeof fx.setStyle === 'function') fx.setStyle({ bgStyle: styleEl.value });
+  }
+  applyStyle();
+
+  let cues = [];
+  let offset = 0;
+  let overrideMode = false;       // local file or explicit ?vtt= wins over API cues
+  let companionChecked = false;
+  let lastActiveKey = '';
+  let rafId = 0;
+  let pollTimer = 0;
+
+  // ------------------------------------------------------------ helpers
+  function authHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    return headers;
+  }
+
+  async function apiFetch(path) {
+    const res = await fetch(backend + path, { cache: 'no-store', headers: authHeaders({ 'Accept': 'application/json' }) });
+    if (!res.ok) {
+      const err = new Error('HTTP ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
+    return res.json();
+  }
+
+  function fmtTime(t) {
+    t = Math.max(0, Number(t) || 0);
+    const m = Math.floor(t / 60);
+    const s = t - m * 60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
+  }
+
+  function parseTimestamp(raw) {
+    const text = String(raw || '').trim().replace(',', '.');
+    const m = text.match(/(?:(\d+):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?/);
+    if (!m) return null;
+    const h = parseInt(m[1] || '0', 10);
+    const mi = parseInt(m[2], 10);
+    const se = parseInt(m[3], 10);
+    const ms = parseInt(((m[4] || '0') + '000').slice(0, 3), 10);
+    return h * 3600 + mi * 60 + se + ms / 1000;
+  }
+
+  function stripTags(text) {
+    return String(text || '').replace(/<[^>]*>/g, '').trim();
+  }
+
+  function hasCJK(text) {
+    return /[\u3400-\u9fff\uf900-\ufaff]/.test(String(text || ''));
+  }
+
+  function parseSubs(text) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n');
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (line.indexOf('-->') !== -1) {
+        const parts = line.split('-->');
+        const s = parseTimestamp(parts[0]);
+        const e = parseTimestamp((parts[1] || '').trim().split(/\s+/)[0]);
+        i++;
+        const body = [];
+        while (i < lines.length && lines[i].trim() !== '') {
+          const cleaned = stripTags(lines[i]);
+          if (cleaned) body.push(cleaned);
+          i++;
+        }
+        if (s !== null && e !== null && body.length) {
+          let x = '';
+          let t = '';
+          if (body.length >= 2 && hasCJK(body[0]) && !hasCJK(body[1])) {
+            x = body[0];
+            t = body.slice(1).join(' ');
+          } else if (body.length >= 2 && hasCJK(body[body.length - 1]) && !hasCJK(body[0])) {
+            x = body[body.length - 1];
+            t = body.slice(0, -1).join(' ');
+          } else {
+            t = body.join(' ');
+          }
+          out.push({ i: out.length, s: Math.max(0, s), e: Math.max(e, s + 0.2), x: x, t: t });
+        }
+      } else {
+        i++;
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ rendering
+  function renderTranscript() {
+    transcriptEl.textContent = '';
+    if (!cues.length) {
+      const empty = document.createElement('li');
+      empty.className = 'cue-empty';
+      empty.textContent = 'No cues loaded yet.';
+      transcriptEl.appendChild(empty);
+      return;
+    }
+    cues.forEach(function (c, idx) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cue-row';
+      btn.dataset.idx = String(idx);
+
+      const tm = document.createElement('span');
+      tm.className = 'cue-time';
+      tm.textContent = fmtTime(c.s);
+
+      const wrap = document.createElement('span');
+      wrap.className = 'cue-text';
+      const srcText = (c.x || '').trim();
+      const dstText = (c.t || '').trim();
+      const primary = dstText || srcText;
+      if (srcText && dstText && srcText !== dstText) {
+        const s1 = document.createElement('span');
+        s1.className = 'cue-src';
+        s1.textContent = srcText;
+        wrap.appendChild(s1);
+      }
+      const s2 = document.createElement('span');
+      s2.className = 'cue-dst';
+      s2.textContent = primary;
+      wrap.appendChild(s2);
+
+      btn.appendChild(tm);
+      btn.appendChild(wrap);
+      btn.addEventListener('click', function () {
+        try {
+          v.currentTime = Math.max(0, c.s + 0.01);
+          const p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) {}
+      });
+      li.appendChild(btn);
+      transcriptEl.appendChild(li);
+    });
+  }
+
+  function applyCues(list, label) {
+    cues = (list || []).map(function (c, idx) {
+      let s = c.s; if (s === undefined) s = c.start;
+      let e = c.e; if (e === undefined) e = c.end;
+      let x = c.x; if (x === undefined) x = c.src || '';
+      let t = c.t; if (t === undefined) t = c.dst || '';
+      return {
+        i: (c.i === undefined ? idx : c.i),
+        s: Math.max(0, Number(s) || 0),
+        e: Math.max(0, Number(e) || 0),
+        x: String(x || ''),
+        t: String(t || '')
+      };
+    }).sort(function (a, b) { return a.s - b.s || a.e - b.e; });
+    if (fx && typeof fx.setCues === 'function') fx.setCues(cues);
+    if (label) {
+      sourceBadge.hidden = false;
+      sourceBadge.textContent = label;
+      if (fx && typeof fx.setBadge === 'function') fx.setBadge(String(label).slice(0, 18));
+    }
+    lastActiveKey = '';
+    renderTranscript();
+    updatePlayback();
+  }
+
+  function activeCueIndexes(t) {
+    const active = [];
+    for (let i = 0; i < cues.length; i++) {
+      if (t + 1e-4 >= cues[i].s && t < cues[i].e - 1e-4) active.push(i);
+    }
+    return active;
+  }
+
+  function updatePlayback() {
+    const t = v.currentTime || 0;
+    const dur = (Number.isFinite(v.duration) && v.duration > 0) ? v.duration : 18;
+    bar.style.width = Math.max(0, Math.min(100, (t / dur) * 100)) + '%';
+    const active = activeCueIndexes(t);
+    cueCounter.textContent = active.length
+      ? ('Cue ' + active.map(function (i) { return i + 1; }).join('+') + ' / ' + cues.length)
+      : ('Cue 0 / ' + cues.length);
+    const key = active.join(',');
+    if (key !== lastActiveKey) {
+      lastActiveKey = key;
+      const rows = transcriptEl.querySelectorAll('.cue-row');
+      for (let i = 0; i < rows.length; i++) {
+        const idx = parseInt(rows[i].dataset.idx, 10);
+        rows[i].classList.toggle('active', active.indexOf(idx) !== -1);
+      }
+    }
+  }
+
+  function tick() {
+    rafId = 0;
+    updatePlayback();
+    if (!v.paused && !v.ended) rafId = requestAnimationFrame(tick);
+  }
+  function startLoop() {
+    if (!rafId && !v.paused && !v.ended) rafId = requestAnimationFrame(tick);
+  }
+  v.addEventListener('play', startLoop);
+  v.addEventListener('pause', updatePlayback);
+  v.addEventListener('ended', updatePlayback);
+  v.addEventListener('seeking', updatePlayback);
+  v.addEventListener('seeked', updatePlayback);
+  v.addEventListener('timeupdate', updatePlayback);
+  v.addEventListener('loadedmetadata', updatePlayback);
+
+  // ------------------------------------------------------------ toolbar
+  bilingualEl.addEventListener('change', function () {
+    if (fx && typeof fx.setBilingual === 'function') fx.setBilingual(bilingualEl.checked);
+  });
+  styleEl.addEventListener('change', applyStyle);
+  function setOffset(next) {
+    offset = Math.round(next * 10) / 10;
+    offsetVal.textContent = (offset > 0 ? '+' : '') + offset.toFixed(1) + 's';
+    if (fx && typeof fx.setOffset === 'function') fx.setOffset(offset);
+  }
+  document.getElementById('offMinus').addEventListener('click', function () { setOffset(offset - 0.1); });
+  document.getElementById('offPlus').addEventListener('click', function () { setOffset(offset + 0.1); });
+  document.getElementById('offReset').addEventListener('click', function () { setOffset(0); });
+
+  fileInput.addEventListener('change', function () {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      const parsed = parseSubs(String(reader.result || ''));
+      if (!parsed.length) {
+        statusEl.textContent = 'could not parse ' + file.name;
+        return;
+      }
+      overrideMode = true;
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = 0; }
+      applyCues(parsed, 'local');
+      sourceBadge.textContent = 'local: ' + file.name;
+      statusEl.textContent = 'imported ' + file.name + ' · ' + parsed.length + ' cues';
+    };
+    reader.onerror = function () { statusEl.textContent = 'failed to read ' + file.name; };
+    reader.readAsText(file, 'utf-8');
+    fileInput.value = '';
+  });
+
+  // ------------------------------------------------------------ data loading
+  function looksMonolingual(list) {
+    if (!list || !list.length) return false;
+    return list.every(function (c) {
+      const x = c.x !== undefined ? c.x : (c.src || '');
+      const t = c.t !== undefined ? c.t : (c.dst || '');
+      return !x || !t || x === t;
+    });
+  }
+
+  async function tryCompanionVtt() {
+    if (!src) return null;
+    let candidate = '';
+    try {
+      const u = new URL(src, location.href);
+      if (u.origin !== location.origin) return null;
+      const m = u.pathname.match(/^(.*)\.[^./]+$/);
+      if (!m) return null;
+      u.pathname = m[1] + '.vtt';
+      u.search = '';
+      u.hash = '';
+      candidate = u.href;
+    } catch (e) {
+      return null;
+    }
+    try {
+      const res = await fetch(candidate, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const text = await res.text();
+      if (text.indexOf('-->') === -1) return null;
+      const parsed = parseSubs(text);
+      return parsed.length ? parsed : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function fetchJobCues(jobId) {
+    let all = [];
+    let from = 0;
+    for (let i = 0; i < 100; i++) {
+      const d = await apiFetch('/api/jobs/' + encodeURIComponent(jobId) + '/cues?from=' + from);
+      all = all.concat(d.cues || []);
+      if (!d.cues || !d.cues.length || d.next >= d.total) break;
+      from = d.next;
+    }
+    return all;
+  }
 
   async function pull() {
-    if (!job) { statusEl.textContent = 'no job id — add ?job=<id>'; return; }
+    if (!job) {
+      statusEl.textContent = 'ready — import a local .srt / .vtt, or add ?job=<id>';
+      return;
+    }
     try {
-      const s = await (await fetch(backend + '/api/jobs/' + job, { cache: 'no-store' })).json();
-      statusEl.textContent = s.stage + ' · ' + s.count + ' cues · ' + s.status;
-      bar.style.width = Math.round((s.progress || 0) * 100) + '%';
-      let cues = [];
-      let from = 0;
-      for (let i = 0; i < 40; i++) {
-        const d = await (await fetch(backend + '/api/jobs/' + job + '/cues?from=' + from, { cache: 'no-store' })).json();
-        cues = cues.concat(d.cues || []);
-        if (!d.cues || !d.cues.length || d.next >= d.total) break;
-        from = d.next;
+      const s = await apiFetch('/api/jobs/' + encodeURIComponent(job));
+      if (s.title) document.title = s.title + ' — All Subs';
+      statusEl.textContent = (s.stage || s.status || '') + ' · ' + (s.count || 0) + ' cues · ' + (s.status || '');
+      jobStage.textContent = 'job: ' + (s.status || '…') + (s.stage ? ' — ' + s.stage : '');
+      const jp = Math.max(0, Math.min(1, Number(s.progress) || 0));
+      jobbar.style.width = Math.round(jp * 100) + '%';
+      if (s.source) {
+        sourceBadge.hidden = false;
+        sourceBadge.textContent = String(s.source);
       }
-      fx.setCues(cues);
+      let nextCues = [];
+      try {
+        nextCues = await fetchJobCues(job);
+      } catch (e) {
+        nextCues = [];
+      }
+      if (!overrideMode) {
+        if (!companionChecked && nextCues.length && looksMonolingual(nextCues)) {
+          companionChecked = true;
+          const comp = await tryCompanionVtt();
+          if (comp) {
+            overrideMode = true;
+            applyCues(comp, 'fixture');
+            statusEl.textContent = (s.stage || 'ready') + ' · ' + comp.length + ' cues · bilingual fixture';
+            return;
+          }
+        }
+        if (nextCues.length) applyCues(nextCues, s.source || 'engine');
+        else if (!cues.length) applyCues([], '');
+      }
       if (s.status === 'done') return;
     } catch (e) {
-      statusEl.textContent = 'engine offline';
+      if (e && e.status === 401) {
+        statusEl.textContent = 'unauthorized — add #token=<pairing token> to the URL (run ./allsubs token)';
+        return;
+      }
+      statusEl.textContent = 'engine offline or unauthorized (' + (e && e.message ? e.message : 'error') + ')';
     }
-    setTimeout(pull, 2500);
+    pollTimer = setTimeout(pull, 2500);
   }
-  pull();
+
+  (async function init() {
+    if (vttParam) {
+      try {
+        const res = await fetch(vttParam, { cache: 'no-store' });
+        if (res.ok) {
+          const parsed = parseSubs(await res.text());
+          if (parsed.length) {
+            overrideMode = true;
+            applyCues(parsed, 'vtt');
+            statusEl.textContent = 'vtt · ' + parsed.length + ' cues';
+            if (job) pull();
+            return;
+          }
+        }
+      } catch (e) {}
+      statusEl.textContent = 'could not load vtt: ' + vttParam;
+    }
+    if (job) pull();
+    else if (!cues.length) statusEl.textContent = 'ready — import a local .srt / .vtt, or add ?job=<id>';
+  })();
 })();
 </script>
 </body>
