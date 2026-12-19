@@ -95,6 +95,26 @@
   .intro .lede { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.62; max-width: 960px; }
   .intro .lede strong { color: var(--text); font-weight: 620; }
 
+  /* ── Truthfulness bar: simulated vs real ─────────────────────── */
+  .truth-bar { max-width: 1520px; margin: 0 auto; padding: 14px 24px 0; }
+  .truth-inner { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .truth-item {
+    display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 11px 13px;
+  }
+  .truth-item.sim { border-color: rgba(255, 180, 84, .26); background: linear-gradient(100deg, rgba(255, 180, 84, .08), rgba(255, 255, 255, .012)); }
+  .truth-item.real { border-color: rgba(110, 231, 168, .26); background: linear-gradient(100deg, rgba(110, 231, 168, .075), rgba(255, 255, 255, .012)); }
+  .truth-tag {
+    flex: none; display: inline-flex; align-items: center; gap: 6px;
+    font: 700 10px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase;
+    padding: 5px 7px; border-radius: 6px; white-space: nowrap;
+  }
+  .truth-item.sim .truth-tag { color: var(--accent-bright); background: var(--accent-soft); border: 1px solid rgba(255, 180, 84, .32); }
+  .truth-item.real .truth-tag { color: var(--ok); background: var(--ok-soft); border: 1px solid rgba(110, 231, 168, .32); }
+  .truth-tag .dot { inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
+  .truth-item p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--dim); flex: 1 1 240px; }
+  .truth-item p strong { color: var(--text); font-weight: 620; }
+
   /* ── Workspace grid ──────────────────────────────────────────── */
   .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 434px; gap: 20px; align-items: start; }
   .main-col { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
@@ -157,6 +177,10 @@
     font: 600 11.5px/1 var(--sans); cursor: pointer;
   }
   .pill-btn:hover { color: #fff; border-color: var(--line-strong); }
+  a.pill-btn { text-decoration: none; }
+  a.pill-btn:hover { text-decoration: none; }
+  .drop-jump { color: var(--ok); border-color: rgba(110, 231, 168, .34); background: var(--ok-soft); }
+  .drop-jump:hover { color: #d9fbe8; border-color: rgba(110, 231, 168, .62); }
   .pill-btn[data-on="true"] { color: var(--ok); border-color: rgba(110, 231, 168, .35); background: var(--ok-soft); }
   .pill-btn .ic-muted { display: inline-block; }
   .pill-btn .ic-waves { display: none; }
@@ -430,7 +454,12 @@
   .dropzone strong { display: block; font-size: 12.5px; font-weight: 640; color: #fff; }
   .dropzone small { display: block; font-size: 11px; line-height: 1.45; color: var(--muted); }
   .dropzone .linklike { color: var(--ok); text-decoration: underline; text-underline-offset: 2px; }
-  .file-status { margin: 8px 0 10px; font: 500 10.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .import-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .import-actions .btn { flex: 1 1 auto; }
+  .ctrl-card { scroll-margin-top: 92px; }
+  .ctrl-card.hash-pulse { border-color: rgba(110, 231, 168, .66); box-shadow: 0 0 0 3px rgba(110, 231, 168, .13); }
+  .hash-alias { scroll-margin-top: 92px; }
+  .file-status { margin: 9px 0 10px; font: 500 10.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
   .file-status.ok { color: var(--ok); }
   .file-status.err { color: var(--accent-bright); }
   .export-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -458,6 +487,12 @@
     .gs.entering { animation: step-in 260ms ease both; }
     .gate-verdict:not([hidden]) { animation: step-in 220ms ease both; }
     .cue-row.active { animation: cue-in 200ms ease both; }
+    .ctrl-card.hash-pulse { animation: drop-pulse 1.35s ease both; }
+    @keyframes drop-pulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(110, 231, 168, 0); }
+      35% { box-shadow: 0 0 0 5px rgba(110, 231, 168, .18); }
+      70% { box-shadow: 0 0 0 2px rgba(110, 231, 168, .1); }
+    }
     @keyframes step-in {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
@@ -479,11 +514,13 @@
   }
   @media (max-width: 1180px) {
     .workspace { grid-template-columns: 1fr; }
+    .truth-inner { grid-template-columns: 1fr; }
     .drawer { max-inline-size: 720px; margin-inline: auto; inline-size: 100%; }
   }
   @media (max-width: 720px) {
     .topbar-inner { padding: 9px 14px; }
     .page { padding: 0 14px 28px; }
+    .truth-bar { padding: 10px 14px 0; }
     .intro { padding: 18px 0 14px; }
     .brand .long { display: none; }
     .tb-divider { display: none; }
@@ -491,15 +528,16 @@
     .scene-btns { grid-template-columns: 1fr; }
     .stage-chips { max-inline-size: calc(100% - 24px); }
     .stage-chips #scene-chip { display: none; }
+    .pill-btn { margin-inline-start: 0; }
     .slider-grid { grid-template-columns: 1fr 1fr; }
     .foot { padding: 8px 14px 34px; }
   }
   @media (max-width: 440px) {
     .gate-btns { grid-template-columns: 1fr; }
     .transport-spacer { display: none; }
-    .pill-btn { margin-inline-start: auto; }
     .sim-badge { font-size: 9.5px; padding: 6px 8px; }
     .top-link { display: none; }
+    .top-link.top-essay { display: inline-block; }
     .slider-grid { grid-template-columns: 1fr; }
   }
 </style>
@@ -525,18 +563,32 @@
       </a>
     </div>
     <div class="tb-right">
-      <span class="sim-badge"><span class="dot" aria-hidden="true"></span>100% browser simulation — zero install required</span>
+      <span class="sim-badge"><span class="dot" aria-hidden="true"></span>100% browser simulation — zero-install, zero engine</span>
+      <a class="top-link top-essay" href="essay.html">Essay</a>
       <a class="top-link" href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub</a>
       <a class="top-cta" href="https://github.com/mattdani21/all-subs/releases/latest" target="_blank" rel="noopener">Download v0.5.0</a>
     </div>
   </div>
 </header>
 
+<section class="truth-bar" aria-label="What is simulated and what is real here">
+  <div class="truth-inner">
+    <div class="truth-item sim">
+      <span class="truth-tag"><span class="dot" aria-hidden="true"></span>Simulated here</span>
+      <p><strong>Zero-install browser simulation:</strong> route traces, Whisper timing &amp; gate failures run deterministically in-browser — no engine, no credentials, no external media.</p>
+    </div>
+    <div class="truth-item real">
+      <span class="truth-tag"><span class="dot" aria-hidden="true"></span>Mirrors extension/overlay.js</span>
+      <p><strong>Mirrors extension/overlay.js:</strong> Shadow DOM dual-cue overlay, an engine-free <code>.srt</code>/<code>.vtt</code> parser &amp; exporter, searchable transcript seek, and timing/style engine re-implemented in-browser to mirror the installed extension.</p>
+    </div>
+  </div>
+</section>
+
 <main class="page">
   <section class="intro" aria-labelledby="demo-title">
     <p class="eyebrow">Interactive playground · zero install</p>
     <h1 id="demo-title">Watch the router think. Trigger the gates. <span>Scrub the captions.</span></h1>
-    <p class="lede">A real open Shadow DOM subtitle overlay over a procedural cinema canvas — route traces, the 4 engineering gates, live styling, searchable transcript, and your own <code>.srt</code>/<code>.vtt</code> files, all in this tab. <strong>Paused = 0 FPS</strong>, just like the extension.</p>
+    <p class="lede">A real open Shadow DOM subtitle overlay over a procedural cinema canvas — route traces, the 4 engineering gates, live styling, searchable transcript, and your own <code>.srt</code>/<code>.vtt</code> files, all in this tab. Dropped subtitle files parse locally with no engine and no credentials. <strong>Paused = 0 FPS</strong>, just like the extension.</p>
   </section>
 
   <div class="workspace">
@@ -571,6 +623,7 @@
               <svg class="ic-waves" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.6 6a8.5 8.5 0 0 1 0 12"/></svg>
               <span id="sound-label">Enable sound</span>
             </button>
+            <a class="pill-btn drop-jump" href="#drop">Drop your own .srt/.vtt ↓</a>
           </div>
 
           <div class="timeline-row">
@@ -762,7 +815,8 @@
       </section>
 
       <!-- 5 · Bring your own .srt / .vtt -->
-      <section class="ctrl-card" id="import" aria-labelledby="imp-h">
+      <section class="ctrl-card" id="drop" aria-labelledby="imp-h">
+        <span class="hash-alias" id="import" aria-hidden="true"></span>
         <div class="ctrl-head">
           <span class="step-n" aria-hidden="true">05</span>
           <h3 id="imp-h">Bring Your Own .srt / .vtt</h3>
@@ -774,6 +828,10 @@
             <small>or <span class="linklike">choose a file</span> — parsed client-side, nothing uploaded</small>
           </div>
           <input type="file" id="file-input" accept=".srt,.vtt,text/vtt,application/x-subrip" hidden>
+        </div>
+        <div class="import-actions">
+          <button type="button" class="btn small ghost" id="choose-file-btn">Choose .srt / .vtt…</button>
+          <button type="button" class="btn small ghost" id="load-sample-vtt">Load sample bilingual .vtt</button>
         </div>
         <p class="file-status" id="file-status" role="status">No file loaded — showing the curated sample scene.</p>
         <div class="export-row">
@@ -791,7 +849,7 @@
 
 <footer class="foot">
   <span>All Subs v0.5.0 · MIT · Runs entirely in this tab — no network requests, no install. Overlay styling &amp; dual-cue logic mirror <code>extension/overlay.js</code>.</span>
-  <span><a href="index.html">Product page</a> · <a href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/mattdani21/all-subs/releases/latest" target="_blank" rel="noopener">Releases v0.5.0</a></span>
+  <span><a href="index.html">Product page</a> · <a href="essay.html">Engineering Essay</a> · <a href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/mattdani21/all-subs/releases/latest" target="_blank" rel="noopener">Releases v0.5.0</a></span>
 </footer>
 
 <script>
@@ -2607,6 +2665,55 @@
     fileInput.value = '';
   });
 
+  const chooseFileBtn = $('#choose-file-btn');
+  if (chooseFileBtn) chooseFileBtn.addEventListener('click', () => fileInput.click());
+
+  const SAMPLE_VTT = `WEBVTT
+
+00:00.800 --> 00:02.800
+夜雨落在旧桥上，像有人在远处磨墨。
+Night rain falls on the old bridge, like someone grinding ink far away.
+
+00:03.000 --> 00:05.000
+你听见了吗？钟楼已经过了三更。
+Did you hear that? The bell tower has struck the third watch.
+
+00:05.200 --> 00:07.200
+我听见的是水声，不是钟声。
+What I hear is water, not a bell.
+
+00:07.500 --> 00:09.500
+灯还亮着，说明他还没有走。
+The lantern is still lit — he hasn't left yet.
+
+00:09.800 --> 00:11.800
+伞下的那个人，已经等了整整一夜。
+The figure beneath the umbrella has waited all night.
+
+00:12.200 --> 00:14.400
+师父说过，刀可以藏，话不能收。
+My master said: a blade can be hidden, but words cannot be taken back.
+
+00:14.800 --> 00:17.200
+你看水面——墨色在往东流。
+Look at the water — the ink is drifting east.
+
+00:17.600 --> 00:20.000
+等天亮，这座桥就只剩一个名字了。
+By dawn, this bridge will have only one name left.
+`;
+  const sampleVttBtn = $('#load-sample-vtt');
+  if (sampleVttBtn) {
+    sampleVttBtn.addEventListener('click', () => {
+      try {
+        const file = new File([SAMPLE_VTT], 'allsubs-sample-bilingual.vtt', { type: 'text/vtt' });
+        loadSubtitleFile(file);
+      } catch (_) {
+        setFileStatus('Could not create the sample file in this browser — choose a local .vtt instead.', 'err');
+      }
+    });
+  }
+
   function hasFiles(e) {
     return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1);
   }
@@ -2815,6 +2922,63 @@
     paintFrame();
   } else {
     play();
+  }
+
+  /* ── Hash deep-link router (#gate-*, #gates, #drop) ──────────── */
+  const HASH_GATES = {
+    'gate-wrongcut': 'wrongcut',
+    'gate-rain': 'rain',
+    'gate-drift': 'drift',
+    'gate-failover': 'failover'
+  };
+  let lastHandledHash = '';
+  let dropPulseTimer = null;
+
+  function prefersReducedMotion() {
+    return state.reducedMotion || mqReduce.matches;
+  }
+  function scrollToSection(el) {
+    if (!el) return;
+    try {
+      el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    } catch (_) {
+      el.scrollIntoView();
+    }
+  }
+  function pulseDropCard(el) {
+    if (!el) return;
+    el.classList.remove('hash-pulse');
+    // Restart the animation only when motion is allowed; reduced motion keeps a static highlight.
+    if (!prefersReducedMotion() && typeof el.offsetWidth === 'number') void el.offsetWidth;
+    el.classList.add('hash-pulse');
+    if (dropPulseTimer) clearTimeout(dropPulseTimer);
+    dropPulseTimer = setTimeout(() => el.classList.remove('hash-pulse'), 1700);
+  }
+  function applyHashRoute(force) {
+    const raw = (location.hash || '').replace(/^#/, '');
+    if (!raw) return;
+    if (!force && raw === lastHandledHash) return;
+    lastHandledHash = raw;
+    if (Object.prototype.hasOwnProperty.call(HASH_GATES, raw)) {
+      runGate(HASH_GATES[raw]);
+      scrollToSection($('#gates'));
+      return;
+    }
+    if (raw === 'gates') {
+      scrollToSection($('#gates'));
+      return;
+    }
+    if (raw === 'drop') {
+      const target = $('#drop');
+      scrollToSection(target);
+      pulseDropCard(target);
+    }
+  }
+  window.addEventListener('hashchange', () => applyHashRoute(true));
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => applyHashRoute(true));
+  } else {
+    applyHashRoute(true);
   }
 })();
 </script>

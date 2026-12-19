@@ -1,0 +1,1659 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why transcribe a two-hour film when the subtitles already exist? — All Subs v0.5.0 Engineering Note</title>
+<meta name="description" content="Retrieval-first subtitle routing: four validation gates, a reproducible five-fixture benchmark, and the failures that shaped All Subs v0.5.0. Why the hard part is knowing when to trust a subtitle track.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#080a0f">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Why transcribe a two-hour film when the subtitles already exist?">
+<meta property="og:description" content="The hard part of building an AI subtitle router isn't the models — it's knowing when to trust a track, when to drop a hallucination, and when to bail out.">
+<meta property="og:image" content="https://mattdani21.github.io/all-subs/social-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1218'/%3E%3Cpolygon points='27,16 27,31 40,23.5' fill='%239aa4b2'/%3E%3Crect x='15' y='36' width='34' height='6' rx='3' fill='%23ffb454'/%3E%3Crect x='12' y='45' width='26' height='6' rx='3' fill='%23f2f5fa'/%3E%3Crect x='41' y='45' width='11' height='6' rx='3' fill='%23f2f5fa'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #080a0f;
+    --panel: #0f1217;
+    --panel-2: #131821;
+    --panel-3: #181f2b;
+    --ink: #070a0e;
+    --line: rgba(255, 255, 255, .08);
+    --line-strong: rgba(255, 255, 255, .16);
+    --text: #f2f5fa;
+    --dim: #a7b1c0;
+    --muted: #788496;
+    --accent: #ffb454;
+    --accent-bright: #ffd08a;
+    --accent-soft: rgba(255, 180, 84, .1);
+    --ok: #6ee7a8;
+    --ok-soft: rgba(110, 231, 168, .1);
+    --danger: #ff8a8a;
+    --blue: #9cc2ff;
+    --blue-soft: rgba(156, 194, 255, .09);
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, system-ui, sans-serif;
+    --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, system-ui, sans-serif;
+    --wrap: 1120px;
+    --prose: 740px;
+    --wide: 1020px;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 88px; scroll-behavior: auto; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1100px 520px at 12% -2%, rgba(255, 180, 84, .085), transparent 62%),
+      radial-gradient(960px 500px at 92% 6%, rgba(110, 231, 168, .06), transparent 58%),
+      radial-gradient(900px 700px at 50% 100%, rgba(84, 122, 255, .045), transparent 65%),
+      var(--bg);
+    color: var(--text);
+    font: 16.5px/1.7 var(--sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  img, video { max-width: 100%; }
+  :focus-visible { outline: 2px solid var(--ok); outline-offset: 3px; border-radius: 4px; }
+  input, select, button { accent-color: #6ee7a8; }
+  ::selection { background: rgba(255, 180, 84, .3); color: #fff; }
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 28px; }
+  .prose { max-width: var(--prose); }
+  .wide { max-width: var(--wide); margin-inline: auto; }
+  .sr-only {
+    position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+  .skip-link {
+    position: absolute; left: 16px; top: -60px; z-index: 100;
+    background: var(--accent); color: #120e08; font-weight: 700; padding: 10px 14px; border-radius: 8px;
+  }
+  .skip-link:focus { top: 12px; }
+
+  /* ── Sticky glass topbar ─────────────────────────────────────── */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(8, 10, 15, .76);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    min-height: 64px;
+  }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: #fff; font-weight: 720; font-size: 15.5px; letter-spacing: -.01em; flex: none; }
+  .brand:hover { text-decoration: none; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(180deg, #1a212e, #10141c);
+    border: 1px solid rgba(255, 255, 255, .14);
+    display: grid; place-items: center;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+  }
+  .nav-links { display: flex; align-items: center; gap: 4px; font-size: 13.5px; flex-wrap: wrap; justify-content: flex-end; }
+  .nav-links a.nav-link {
+    color: var(--dim); padding: 8px 10px; border-radius: 8px; font-weight: 500;
+    border: 1px solid transparent;
+  }
+  .nav-links a.nav-link:hover { color: #fff; text-decoration: none; background: rgba(255, 255, 255, .05); }
+  .nav-links a.nav-link[aria-current="page"] {
+    color: #fff; background: var(--accent-soft); border-color: rgba(255, 180, 84, .28);
+  }
+  .nav-gh { color: var(--dim); padding: 8px 6px; font-weight: 500; white-space: nowrap; }
+  .nav-gh:hover { color: #fff; text-decoration: none; }
+
+  /* ── Hero ────────────────────────────────────────────────────── */
+  .hero {
+    padding: 70px 0 64px; border-bottom: 1px solid var(--line); position: relative; overflow: clip;
+  }
+  .hero::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, .022) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, .022) 1px, transparent 1px);
+    background-size: 64px 64px;
+    -webkit-mask-image: radial-gradient(760px 420px at 28% 0%, #000 0%, transparent 78%);
+    mask-image: radial-gradient(760px 420px at 28% 0%, #000 0%, transparent 78%);
+  }
+  .hero > .wrap { position: relative; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 9px;
+    font: 600 11.5px/1 var(--mono); letter-spacing: .13em; text-transform: uppercase;
+    color: var(--accent-bright);
+    background: rgba(255, 180, 84, .075);
+    border: 1px solid rgba(255, 180, 84, .26);
+    border-radius: 999px; padding: 7px 12px; margin-bottom: 24px;
+  }
+  .kicker-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  h1 {
+    font-family: var(--display);
+    font-size: clamp(38px, 5.9vw, 68px); line-height: 1.04; margin: 0 0 22px;
+    letter-spacing: -.036em; font-weight: 790; max-width: 980px; text-wrap: balance;
+  }
+  .h1-accent {
+    color: var(--accent);
+    background: linear-gradient(100deg, #ffd596 0%, #ffb454 52%, #ff9f5a 100%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  @supports not ((-webkit-background-clip: text) or (background-clip: text)) {
+    .h1-accent { -webkit-text-fill-color: currentColor; color: var(--accent); }
+  }
+  .sub {
+    font-size: clamp(17px, 2vw, 20.5px); line-height: 1.6;
+    color: var(--dim); max-width: 780px; margin: 0 0 24px;
+  }
+  .meta-strip {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    font: 600 11.5px/1.4 var(--mono); letter-spacing: .04em; color: var(--muted);
+    margin-bottom: 30px;
+  }
+  .meta-strip .sep { color: rgba(255, 255, 255, .24); }
+  .quick-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-left: 2px; }
+  .pill-link {
+    display: inline-flex; align-items: center; gap: 5px;
+    font: 600 11px/1 var(--mono); padding: 7px 10px; border-radius: 999px;
+    border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--dim);
+    white-space: nowrap;
+  }
+  .pill-link:hover { text-decoration: none; color: #fff; border-color: rgba(255, 255, 255, .3); }
+  .pill-link.accent { color: var(--accent-bright); border-color: rgba(255, 180, 84, .38); background: var(--accent-soft); }
+  .pill-link.ok { color: var(--ok); border-color: rgba(110, 231, 168, .34); background: var(--ok-soft); }
+
+  /* ── Showcase player ─────────────────────────────────────────── */
+  .showcase { margin: 0 0 22px; }
+  .showcase-frame {
+    position: relative; aspect-ratio: 16 / 9; overflow: hidden;
+    border-radius: 18px; border: 1px solid var(--line-strong);
+    background: #000; box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+  }
+  .showcase-frame video,
+  .showcase-frame img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; display: block;
+  }
+  .showcase-frame video { opacity: 0; transition: none; }
+  .showcase-frame.has-video video { opacity: 1; }
+  .showcase-fallback { display: block; }
+  .showcase-frame .showcase-static { display: none; object-fit: contain; background: #090b10; }
+  .showcase-frame.gif-failed .showcase-fallback { display: none; }
+  .showcase-frame.gif-failed .showcase-static { display: block; }
+  .showcase-frame.has-video .showcase-fallback,
+  .showcase-frame.has-video .showcase-static { display: none; }
+  .showcase-bar {
+    position: absolute; inset-inline: 0; inset-block-end: 0; z-index: 3;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 14px 16px;
+    background: linear-gradient(180deg, rgba(4, 6, 10, 0), rgba(4, 6, 10, .82));
+  }
+  .preview-toggle {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-block-size: 38px; padding: 9px 14px; border-radius: 999px;
+    background: var(--accent); color: #140e06; border: 0;
+    font: 700 12.5px/1 var(--sans); cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  }
+  .preview-toggle:hover { filter: brightness(1.07); }
+  .preview-toggle .pt-icon { font: 700 11px/1 var(--mono); min-inline-size: 10px; text-align: center; }
+  .preview-toggle[data-playing="true"] { background: var(--ok); }
+  .preview-toggle[hidden] { display: none; }
+  .preview-fallback-link {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-block-size: 38px; padding: 9px 14px; border-radius: 999px;
+    background: var(--accent); color: #140e06; text-decoration: none;
+    font: 700 12.5px/1 var(--sans); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  }
+  .preview-fallback-link:hover { filter: brightness(1.07); text-decoration: none; }
+  .preview-fallback-link[hidden] { display: none; }
+  .showcase-note {
+    font: 600 10.5px/1.4 var(--mono); letter-spacing: .04em; color: #e7edf5;
+    background: rgba(8, 10, 14, .68); border: 1px solid rgba(255, 255, 255, .16);
+    padding: 6px 9px; border-radius: 7px;
+  }
+  figcaption { font-size: 13.5px; color: var(--dim); margin-top: 13px; line-height: 1.6; }
+  figcaption em { color: var(--text); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .tier-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font: 600 10.5px/1.3 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+    padding: 7px 10px; border-radius: 999px; border: 1px solid var(--line-strong);
+    background: var(--panel-2); color: var(--dim);
+  }
+  .tier-pill.sim { color: var(--accent-bright); border-color: rgba(255, 180, 84, .34); background: var(--accent-soft); }
+  .tier-pill.measured { color: var(--ok); border-color: rgba(110, 231, 168, .34); background: var(--ok-soft); }
+  .tier-pill.real { color: var(--blue); border-color: rgba(156, 194, 255, .34); background: var(--blue-soft); }
+
+  /* ── Sections ────────────────────────────────────────────────── */
+  section.essay-section { padding: 78px 0; border-bottom: 1px solid var(--line); }
+  .eyebrow {
+    font: 600 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent); margin: 0 0 14px;
+  }
+  .sec-title {
+    font-family: var(--display);
+    font-size: clamp(28px, 3.6vw, 42px); line-height: 1.14; font-weight: 760;
+    letter-spacing: -.028em; margin: 0 0 16px; color: #fff; max-width: 860px; text-wrap: balance;
+  }
+  .sec-lede { font-size: 17px; line-height: 1.68; color: var(--dim); max-width: var(--prose); margin: 0 0 30px; }
+  .sec-lede strong, .prose strong { color: var(--text); font-weight: 640; }
+  .prose p { margin: 0 0 20px; color: #c6cfdb; }
+  .prose p:last-child { margin-bottom: 0; }
+  .prose h3 { font-size: 20px; line-height: 1.3; color: #fff; margin: 34px 0 12px; letter-spacing: -.015em; }
+  code {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px;
+    padding: 1px 6px; font-family: var(--mono); font-size: .84em; color: #dde5f1;
+    overflow-wrap: anywhere;
+  }
+  pre code, .cmd code { white-space: inherit; }
+  pre.codeblock, pre.cmd {
+    margin: 0; background: var(--ink); border: 1px solid var(--line); border-radius: 12px;
+    padding: 15px 16px; overflow-x: auto; color: #e3eaf4;
+    font: 12.5px/1.7 var(--mono); white-space: pre; tab-size: 2;
+  }
+  pre.codeblock code { background: none; border: 0; padding: 0; font: inherit; color: inherit; white-space: inherit; }
+  .stat-row {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 34px;
+  }
+  .stat-card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, .032), rgba(255, 255, 255, 0) 58%), var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 18px 18px 16px;
+  }
+  .stat-card .stat-num { font: 700 24px/1.1 var(--mono); color: var(--ok); letter-spacing: -.02em; }
+  .stat-card .stat-num.amber { color: var(--accent); }
+  .stat-card .stat-label { font-size: 13.5px; font-weight: 650; color: #fff; margin-top: 8px; }
+  .stat-card .stat-sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+
+  /* ── Gate breakdown cards ────────────────────────────────────── */
+  .gates-intro { max-width: var(--prose); }
+  .gate-card {
+    margin-top: 24px; padding: 24px;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, .03), rgba(255, 255, 255, 0) 46%),
+      var(--panel);
+    border: 1px solid var(--line); border-left: 3px solid rgba(255, 180, 84, .65);
+    border-radius: 16px; scroll-margin-top: 96px;
+  }
+  .gate-card:nth-of-type(even) { border-left-color: rgba(110, 231, 168, .65); }
+  .gate-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .gate-index {
+    font: 700 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+    color: #160f07; background: var(--accent); padding: 6px 8px; border-radius: 6px;
+  }
+  .gate-card:nth-of-type(even) .gate-index { background: var(--ok); color: #06140d; }
+  .gate-chip {
+    font: 600 10.5px/1.3 var(--mono); letter-spacing: .05em; color: var(--dim);
+    border: 1px solid var(--line); background: var(--panel-2); padding: 6px 9px; border-radius: 999px;
+  }
+  .gate-card h3 {
+    margin: 0 0 16px; font-size: clamp(20px, 2.3vw, 25px); line-height: 1.24;
+    letter-spacing: -.02em; color: #fff; font-weight: 740; text-wrap: balance;
+  }
+  .gate-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 22px; align-items: start; }
+  .gate-copy p { margin: 0 0 14px; font-size: 15.5px; line-height: 1.68; color: #c6cfdb; }
+  .gate-copy p strong { color: #fff; font-weight: 640; }
+  .counter-label {
+    display: inline-block; font: 700 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent-bright); margin-bottom: 8px;
+  }
+  .measure-strip {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0 18px;
+  }
+  .measure-item {
+    background: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px;
+  }
+  .measure-item span {
+    display: block; font: 600 9.5px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 4px;
+  }
+  .measure-item strong { display: block; font: 600 12px/1.45 var(--mono); color: var(--text); }
+  .measure-item.bad strong { color: #ffd596; }
+  .measure-item.good strong { color: var(--ok); }
+  .gate-card pre.codeblock { margin-top: 2px; }
+  .gate-cta-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+  /* ── Buttons ─────────────────────────────────────────────────── */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 40px; padding: 10px 14px; border-radius: 9px; border: 1px solid transparent;
+    font: 650 13px/1.2 var(--sans); letter-spacing: -.005em; cursor: pointer;
+  }
+  .btn:hover { text-decoration: none; }
+  .btn-amber { background: var(--accent-soft); color: var(--accent-bright); border-color: rgba(255, 180, 84, .38); }
+  .btn-amber:hover { border-color: rgba(255, 180, 84, .68); color: #ffe0b3; }
+  .btn-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(110, 231, 168, .34); }
+  .btn-ok:hover { border-color: rgba(110, 231, 168, .65); }
+  .btn-secondary { background: var(--panel-2); color: var(--text); border-color: var(--line-strong); }
+  .btn-secondary:hover { border-color: rgba(255, 255, 255, .32); }
+
+  /* ── Benchmark ───────────────────────────────────────────────── */
+  .bench-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .badge-measured {
+    display: inline-flex; align-items: center; gap: 7px; flex: none;
+    font: 700 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase;
+    color: var(--ok); background: var(--ok-soft); border: 1px solid rgba(110, 231, 168, .34);
+    padding: 8px 11px; border-radius: 999px; margin-top: 6px;
+  }
+  .badge-measured .dot { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--ok); }
+  .bench-meta {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 22px auto 18px;
+  }
+  .bench-meta-item { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 13px; min-width: 0; }
+  .bench-meta-item span {
+    display: block; font: 600 9.5px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 5px;
+  }
+  .bench-meta-item strong { display: block; font: 600 11.5px/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+
+  /* ── Responsive tables (@container) ──────────────────────────── */
+  .table-wrap {
+    container-type: inline-size;
+    overflow: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+  .table-wrap:focus-visible { outline: 2px solid var(--ok); outline-offset: 3px; }
+  .table-wrap table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+  .table-wrap caption {
+    caption-side: top; text-align: left; padding: 15px 16px 13px;
+    font: 600 10.5px/1.5 var(--mono); letter-spacing: .09em; text-transform: uppercase;
+    color: var(--muted); border-bottom: 1px solid var(--line);
+  }
+  .table-wrap thead { position: sticky; inset-block-start: 0; z-index: 1; }
+  .table-wrap thead th {
+    background: #121721; color: var(--dim);
+    font: 600 10px/1.35 var(--mono); letter-spacing: .09em; text-transform: uppercase;
+    text-align: left; padding: 11px 13px; border-bottom: 1px solid var(--line-strong); white-space: nowrap;
+  }
+  .table-wrap tbody th, .table-wrap tbody td {
+    text-align: left; vertical-align: top; padding: 13px 13px;
+    border-bottom: 1px solid var(--line);
+  }
+  .table-wrap tbody tr:last-child th, .table-wrap tbody tr:last-child td { border-bottom: 0; }
+  .table-wrap tbody th { font: 600 12px/1.5 var(--mono); color: var(--accent-bright); white-space: nowrap; }
+  .table-wrap tbody th .fixture-meta {
+    display: block; margin-top: 5px; max-width: 270px;
+    font: 500 10.5px/1.55 var(--mono); color: var(--muted); white-space: normal;
+  }
+  .table-wrap tbody td { color: var(--dim); line-height: 1.58; }
+  .table-wrap tbody td strong { color: var(--text); font-weight: 620; }
+  .table-wrap .observed-bad { color: #ffd596; }
+  .table-wrap .observed-ok { color: var(--ok); }
+  @container (width < 720px) {
+    .table-wrap caption { padding: 12px 14px; border-bottom: 0; }
+    .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap th, .table-wrap td { display: block; width: 100%; }
+    .table-wrap thead { display: none; }
+    .table-wrap tbody { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; }
+    .table-wrap tbody tr { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 4px 0; }
+    .table-wrap tbody th, .table-wrap tbody td { border: 0; padding: 7px 13px; white-space: normal; }
+    .table-wrap tbody th { padding-top: 11px; font-size: 12.5px; }
+    .table-wrap tbody td { padding-top: 3px; padding-bottom: 9px; }
+    .table-wrap tbody td::before {
+      content: attr(data-label) ": ";
+      display: block; font: 600 9.5px/1.6 var(--mono); letter-spacing: .1em;
+      text-transform: uppercase; color: var(--muted); margin-bottom: 1px;
+    }
+  }
+  .table-note { margin: 10px 2px 0; font: 500 11.5px/1.6 var(--mono); color: var(--muted); }
+  .method-note {
+    margin: 0 auto 18px; padding: 15px 17px;
+    background: linear-gradient(100deg, rgba(110, 231, 168, .07), rgba(255, 255, 255, .015));
+    border: 1px solid rgba(110, 231, 168, .26); border-radius: 13px;
+    font-size: 13.5px; line-height: 1.65; color: #d8e0ea;
+  }
+  .method-note strong { color: #fff; font-weight: 640; }
+  .method-note code { font-size: .85em; }
+
+  /* ── Tabs (hidden="until-found" + beforematch) ───────────────── */
+  .bench-tabs { margin-top: 24px; }
+  .tablist {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 2px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px;
+    scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+  }
+  .tab {
+    flex: none; position: relative; appearance: none; border: 0; background: transparent;
+    color: var(--dim); font: 600 12.5px/1.2 var(--sans); letter-spacing: -.005em;
+    padding: 10px 13px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  }
+  .tab:hover { color: #fff; background: rgba(255, 255, 255, .04); }
+  .tab[aria-selected="true"] { color: #fff; }
+  .tab::after {
+    content: ""; position: absolute; inset-inline: 11px; inset-block-end: 2px;
+    border-block-end: 3px solid transparent; border-radius: 3px; pointer-events: none;
+  }
+  .tab[aria-selected="true"]::after { border-block-end-color: var(--accent); }
+  [role="tabpanel"] { padding: 0; margin: 0; border: 0; background: none; }
+  .panel-inner {
+    background: linear-gradient(180deg, rgba(255, 180, 84, .045), rgba(255, 255, 255, 0) 46%), var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 16px 17px 17px;
+  }
+  .panel-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .panel-title { font: 600 10.5px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .copy-cluster { display: inline-flex; align-items: center; gap: 10px; min-height: 30px; }
+  .copy-tip { opacity: 0; font: 600 11px/1.3 var(--mono); color: var(--ok); min-inline-size: 140px; text-align: right; }
+  .copy-tip.show { opacity: 1; }
+  .copy-btn {
+    flex: none; min-inline-size: 24px; min-block-size: 24px;
+    background: var(--panel-3); color: var(--text); border: 1px solid var(--line-strong);
+    border-radius: 8px; padding: 7px 12px; font: 600 11.5px/1 var(--mono); cursor: pointer;
+  }
+  .copy-btn:hover { border-color: var(--accent); color: var(--accent-bright); }
+  .copy-btn:active { transform: translateY(1px); }
+  .panel-inner p { margin: 10px 0 0; font-size: 13.5px; line-height: 1.65; color: var(--dim); }
+  .panel-inner p:first-of-type { margin-top: 0; }
+  .panel-inner ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; font-size: 13.5px; line-height: 1.62; color: var(--dim); }
+  .panel-inner li strong { color: var(--text); font-weight: 620; }
+
+  /* ── Callouts ────────────────────────────────────────────────── */
+  .limits {
+    margin-top: 26px; padding: 20px 22px;
+    background: linear-gradient(100deg, rgba(255, 180, 84, .075), rgba(255, 255, 255, .015));
+    border: 1px solid rgba(255, 180, 84, .3); border-radius: 14px;
+  }
+  .limits h3 { margin: 0 0 10px; font-size: 16px; color: #fff; font-weight: 690; letter-spacing: -.01em; }
+  .limits ul { margin: 0; padding-left: 19px; display: flex; flex-direction: column; gap: 9px; }
+  .limits li { font-size: 14px; line-height: 1.64; color: #d8e0ea; }
+  .limits li strong { color: #fff; font-weight: 640; }
+  .limits code { font-size: .85em; }
+
+  .trust-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+  .trust-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 13px; padding: 16px 17px;
+  }
+  .trust-card h3 { margin: 0 0 6px; font-size: 14.5px; color: #fff; font-weight: 670; display: flex; align-items: center; gap: 8px; }
+  .trust-card h3 .dot { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+  .trust-card p { margin: 0; font-size: 13.5px; line-height: 1.64; color: var(--dim); }
+  .trust-card code { font-size: .85em; }
+  .trust-line {
+    margin-top: 20px; padding: 14px 16px; border-radius: 12px;
+    background: var(--ok-soft); border: 1px solid rgba(110, 231, 168, .28);
+    color: #d9fbe8; font-size: 14px; line-height: 1.62;
+  }
+  .trust-line strong { color: #fff; }
+
+  /* ── Tiers & commands ────────────────────────────────────────── */
+  .cmd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 22px; }
+  .cmd-block { min-width: 0; }
+  .cmd-block .panel-inner { padding: 14px 15px 15px; }
+  .cmd-block pre.cmd { margin-top: 2px; }
+  .drop-cta {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    margin-top: 22px; padding: 16px 18px; border-radius: 13px;
+    background: linear-gradient(100deg, rgba(110, 231, 168, .1), rgba(255, 255, 255, .018));
+    border: 1px solid rgba(110, 231, 168, .3);
+  }
+  .drop-cta p { margin: 0; font-size: 14px; line-height: 1.6; color: #d8e4ee; max-width: 640px; }
+  .drop-cta p strong { color: #fff; }
+
+  /* ── Footer ──────────────────────────────────────────────────── */
+  footer { padding: 42px 0 72px; color: var(--dim); font-size: 13.5px; }
+  .footer-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+  .footer-brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 680; }
+  .footer-links { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+  .footer-links a { color: var(--dim); }
+  .footer-links a:hover { color: #fff; }
+  .footer-fine { margin-top: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.6; max-width: 760px; }
+
+  /* ── Motion (opt-in only) ────────────────────────────────────── */
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    .btn, .pill-link, .preview-toggle, .copy-btn, .tab { transition: transform .18s ease, opacity .18s ease, color .18s ease, border-color .18s ease; }
+    .btn:hover, .pill-link:hover { transform: translateY(-1px); }
+    .showcase-frame video { transition: opacity .2s ease; }
+    .copy-tip { transition: opacity .2s ease; }
+    .gate-card, .stat-card, .trust-card, .bench-meta-item { transition: border-color .2s ease; }
+    [role="tabpanel"]:not([hidden]) .panel-inner { animation: panel-in 200ms ease both; }
+    @keyframes panel-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .showcase-frame video { transition: none; }
+    .showcase-fallback { display: none; }
+    .showcase-frame .showcase-static { display: block; }
+    .showcase-frame.has-video .showcase-static { display: none; }
+    .tab::after { transition: none; }
+  }
+  @media (forced-colors: active) {
+    .h1-accent { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
+    .tab[aria-selected="true"]::after { border-block-end-color: Highlight; }
+  }
+
+  /* ── Responsive ──────────────────────────────────────────────── */
+  @media (max-width: 980px) {
+    .gate-grid { grid-template-columns: 1fr; }
+    .bench-meta { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 820px) {
+    .wrap { padding: 0 20px; }
+    .hero { padding: 48px 0 50px; }
+    section.essay-section { padding: 58px 0; }
+    .stat-row { grid-template-columns: 1fr; }
+    .trust-grid { grid-template-columns: 1fr; }
+    .cmd-grid { grid-template-columns: 1fr; }
+    .gate-card { padding: 19px; }
+  }
+  @media (max-width: 620px) {
+    body { font-size: 16px; }
+    .topbar-inner { gap: 10px; }
+    .brand span.brand-text { display: none; }
+    .nav-links { gap: 2px; }
+    .nav-links a.nav-link { padding: 7px 7px; font-size: 12.5px; }
+    .nav-gh { font-size: 12.5px; }
+    .meta-strip { align-items: flex-start; flex-direction: column; }
+    .quick-pills { margin-left: 0; }
+    .bench-meta { grid-template-columns: 1fr; }
+    .measure-strip { grid-template-columns: 1fr; }
+    .panel-top { align-items: flex-start; }
+    .copy-cluster { width: 100%; justify-content: space-between; }
+    .copy-tip { text-align: left; min-inline-size: 0; }
+    .showcase-note { font-size: 9.5px; }
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to the essay</a>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="index.html" aria-label="All Subs — home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 64 64" fill="none">
+          <polygon points="26,12 26,30 42,21" fill="#9aa4b2"/>
+          <rect x="12" y="36" width="40" height="7" rx="3.5" fill="#ffb454"/>
+          <rect x="8" y="48" width="32" height="7" rx="3.5" fill="#f2f5fa"/>
+          <rect x="44" y="48" width="12" height="7" rx="3.5" fill="#f2f5fa"/>
+        </svg>
+      </span>
+      <span class="brand-text">All Subs</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a class="nav-link" href="index.html">Home</a>
+      <a class="nav-link" href="essay.html" aria-current="page">Essay</a>
+      <a class="nav-link" href="demo.html">Interactive Demo</a>
+      <a class="nav-gh" href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub →</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <header class="hero" aria-labelledby="essay-title">
+    <div class="wrap">
+      <div class="kicker"><span class="kicker-dot" aria-hidden="true"></span>Engineering Note · All Subs v0.5.0 · Retrieval-First</div>
+      <h1 id="essay-title">Why transcribe a two-hour film when the <span class="h1-accent">subtitles already exist?</span></h1>
+      <p class="sub">The hard part of building an AI subtitle router isn't the models — it's knowing when to trust a track, when to drop a hallucination, and when to bail out.</p>
+
+      <div class="meta-strip">
+        <span>Engineering Note</span><span class="sep" aria-hidden="true">·</span>
+        <span>All Subs v0.5.0</span><span class="sep" aria-hidden="true">·</span>
+        <span>5 min read</span>
+        <span class="quick-pills">
+          <a class="pill-link accent" href="demo.html#gates">Try the 4-Gates Demo →</a>
+          <a class="pill-link" href="#benchmark">View Benchmark Table ↓</a>
+          <a class="pill-link" href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">Source on GitHub</a>
+        </span>
+      </div>
+
+      <figure class="showcase wide">
+        <div class="showcase-frame" id="essay-showcase-frame">
+          <video id="essay-demo-video" muted loop playsinline preload="auto" poster="hero.png" width="1200" height="675" aria-label="18-second captioned showcase of All Subs rendering bilingual subtitles over Shadow (2018)">
+            <source src="media/demo-clip.mp4" type="video/mp4">
+          </video>
+          <img class="showcase-fallback" id="essay-showcase-fallback" src="media/demo-clip.gif" width="1200" height="675" loading="lazy" decoding="async" alt="18-second captioned screen recording showing All Subs bilingual subtitles over a film frame">
+          <img class="showcase-static" src="hero.png" width="1200" height="499" alt="All Subs bilingual subtitles rendered over a film frame from Shadow (2018)">
+          <div class="showcase-bar">
+            <button type="button" class="preview-toggle" id="essay-video-toggle" data-playing="false" aria-label="Play 18-second preview">
+              <span class="pt-icon" aria-hidden="true">▶</span><span class="pt-label">Play 18s preview</span>
+            </button>
+            <a class="preview-fallback-link" id="essay-video-fallback-link" href="demo.html" hidden>Preview unavailable — open the interactive demo →</a>
+            <span class="showcase-note">18-second captioned showcase</span>
+          </div>
+        </div>
+        <figcaption>
+          18-second captioned showcase over <em>Shadow</em> (2018). The bilingual overlay and the <code>.vtt</code>/<code>.srt</code> parser are real; route traces and gate failures in the browser playground are deterministic in-page simulations, and benchmark numbers are measured separately on a local Mac. Starts paused when reduced motion is preferred.
+        </figcaption>
+        <div class="legend" aria-label="Evidence labels">
+          <span class="tier-pill sim">Simulated · browser playground logic</span>
+          <span class="tier-pill measured">Measured · local benchmark</span>
+          <span class="tier-pill real">Real Extension · overlay + parser</span>
+        </div>
+      </figure>
+    </div>
+  </header>
+
+  <section class="essay-section" id="mistake" aria-labelledby="mistake-title">
+    <div class="wrap">
+      <p class="eyebrow">01 · The expensive default</p>
+      <h2 class="sec-title" id="mistake-title">The 116-Minute Mistake Everyone Makes First</h2>
+      <div class="prose">
+        <p>The project started with a 116-minute Chinese film, <em>Shadow</em> (2018), on bilibili.tv with no usable subtitle track. The obvious move — the one most AI subtitle tools make — is to send two hours of audio to Whisper, then send the transcript to an LLM. On the M3 / 8 GB Mac where that original film run was timed, it takes roughly 15 minutes and burns tokens on speech that may already have a human-authored translation somewhere.</p>
+        <p>So the first rule of All Subs is the opposite: <strong>try not to generate anything</strong>. The policy router checks YouTube captions, site-native tracks, then public subtitle libraries (Wikidata → IMDb → Wyzie) against the film's runtime before a model is even considered. A matching human track comes back in <strong>2–8 seconds for $0</strong> (about 0.01 s once the panel prefetches it). That is not an optimization; it is a different default.</p>
+        <p>Then the first wrong track landed on screen. The library lookup matched a 138-minute heist film's subtitles to the 116-minute feature. The last line landed <strong>22 minutes after the credits</strong>. Retrieval-first is only impressive if the router also knows when <em>not</em> to trust what it found.</p>
+      </div>
+      <div class="stat-row wide" aria-label="Retrieve versus transcribe">
+        <div class="stat-card">
+          <div class="stat-num amber">~15 min</div>
+          <div class="stat-label">Transcribe first, on a 2-hour film</div>
+          <div class="stat-sub">Local Whisper + LLM translation — the default this project refuses to start with.</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">2–8 s · $0</div>
+          <div class="stat-label">Retrieve an existing human track</div>
+          <div class="stat-sub">YouTube → site-native → Wikidata/IMDb/Wyzie, gated on plausibility before display.</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num amber">119% · +22 min</div>
+          <div class="stat-label">The first wrong-cut track</div>
+          <div class="stat-sub">138 min of heist subtitles on a 116 min film — the reason Gate 1 exists.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="essay-section" id="gates" aria-labelledby="gates-title">
+    <div class="wrap">
+      <p class="eyebrow">02 · The four validation gates</p>
+      <h2 class="sec-title" id="gates-title">A Router Is Gates, Not <code>if</code>-Statements</h2>
+      <p class="sec-lede gates-intro">Four real failures shaped All Subs. Each one now has a deterministic gate with a safe outcome — a rejection, a dropped cue, a failover, or a conservative refusal to shift — rather than hoping a model behaves. Every gate is reproducible live in the browser playground; the deep link next to each one triggers that exact counterexample.</p>
+
+      <article class="gate-card wide" id="gate-coverage" aria-labelledby="gate1-title">
+        <div class="gate-card-head">
+          <span class="gate-index">Gate 01</span>
+          <span class="gate-chip">Duration-plausible coverage · 70–105%</span>
+        </div>
+        <h3 id="gate1-title">Coverage — catch the wrong cut before a single cue renders</h3>
+        <div class="gate-grid">
+          <div class="gate-copy">
+            <span class="counter-label">Counterexample</span>
+            <p>The first IMDb match for <em>Shadow</em> returned a heist movie's subtitles running <strong>22 minutes past the credits</strong>. Its last cue ended at 138 minutes against a 116-minute film: <code>138 ÷ 116 = 119.0%</code>, far above the 105% ceiling.</p>
+            <p><code>providers.accept()</code> checks more than the end timestamp: a cue-density floor (≥50 cues), a first cue no later than 35% into the film, and a last cue landing between <strong>70–105%</strong> of runtime. The heist track fails before a single mismatched line is rendered. Measured gate latency: <strong>0.46 ms</strong> on <code>wrong-cut-overrun-negative</code>, alongside <strong>0.73 ms</strong> on <code>zh-en-clean-retrieve</code> (in-memory, 0 network calls).</p>
+            <p><strong>Candid limit:</strong> a same-length wrong-movie track still passes the coverage check. Runtime plausibility narrows the search; it does not prove the film is right. That is why transcript inspection, Title/IMDb override, and Check sync still exist.</p>
+            <div class="measure-strip">
+              <div class="measure-item bad"><span>Before the gate</span><strong>138 min track · +22 min past credits</strong></div>
+              <div class="measure-item good"><span>After the gate</span><strong>119% &gt; 105% · rejected in 0.46 ms (measured)</strong></div>
+            </div>
+            <div class="gate-cta-row">
+              <a class="btn btn-amber" href="demo.html#gate-wrongcut">Trigger this failure live in the Playground →</a>
+            </div>
+          </div>
+          <pre class="codeblock" aria-label="Coverage gate code from providers.accept"><code># engine/providers.py — accept(cues, duration)
+if len(cues) &lt; 50:      return False, "only %d cues"
+first = min(c["start"] for c in cues)
+last  = max(c["end"]   for c in cues)
+if last &lt;  duration * 0.70: return False, "ends early"
+if last &gt;  duration * 1.05: return False, "runs 22 min past the film"
+if first &gt; duration * 0.35: return False, "starts late"
+
+# Shadow (2018): 116 min · candidate track: 138 min
+# 138 / 116 = 119.0%  →  REJECTED before display</code></pre>
+        </div>
+      </article>
+
+      <article class="gate-card wide" id="gate-silence" aria-labelledby="gate2-title">
+        <div class="gate-card-head">
+          <span class="gate-index">Gate 02</span>
+          <span class="gate-chip">Silence skip &amp; speech-rate · CPS + weak repeats</span>
+        </div>
+        <h3 id="gate2-title">Silence &amp; speech-rate — drop the hallucination Whisper is sure about</h3>
+        <div class="gate-grid">
+          <div class="gate-copy">
+            <span class="counter-label">Counterexample</span>
+            <p>Left alone over rain and an orchestral score, Whisper confidently hallucinates <strong>“Thank you for watching”</strong> and <strong>“中文字幕志愿者”</strong> across 30-second spans. Confidence is high; speech rate and audio support say otherwise.</p>
+            <p><code>ffmpeg silencedetect</code> maps quiet spans first. A chunk that is <strong>≥96% silent</strong> skips Whisper entirely. Surviving segments must clear a <strong>speech-rate (CPS) gate</strong>: a candidate at <code>0.6 chars/s</code> over <code>78% silent</code> audio is not speech in any language and is dropped.</p>
+            <p>Weak-repeat detection closes the loop: repeated lines backed by confident audio (a real sung chorus) survive, while low-confidence or silence-backed loops are removed. Finally, chunk-local <code>snap_to_onsets()</code> snaps cue starts to the first audible frame — before the chunk offset is added, so timing stays chunk-relative. Do not confuse its <strong>~29 ms compute time</strong> (<code>snap_to_onsets</code> execution time) with a timing shift: on Fixture 3 it corrects a <strong>350 ms onset shift</strong> (lead-in slop) with <strong>0.0 s residual error</strong>. The compute cost is dozens of times smaller than the shift it fixes.</p>
+            <div class="measure-strip">
+              <div class="measure-item bad"><span>Before the gate</span><strong>“Thank you for watching” · 0.6 chars/s · 78% silent</strong></div>
+              <div class="measure-item good"><span>After the gate</span><strong>Dropped · quiet interval stays quiet</strong></div>
+            </div>
+            <div class="gate-cta-row">
+              <a class="btn btn-amber" href="demo.html#gate-rain">Trigger this failure live in the Playground →</a>
+            </div>
+          </div>
+          <pre class="codeblock" aria-label="Silence and speech-rate gate code"><code># ffmpeg silencedetect → spans, then skip ≥96% silent chunks
+[FFMPEG, "-af", "silencedetect=noise=-45dB:d=4.0", ...]
+if is_mostly_silent(silences, length):  # covered / length ≥ 0.96
+    cues = []                           # never launch whisper.cpp
+
+# filter_segments()
+if conf &lt; 0.40: continue
+if dur &gt;= 10 and len(text) / dur &lt; 1.2: continue   # 0.6 chars/s fails
+if dur &gt;= 6  and len(text) / dur &lt; 0.8: continue
+weak = conf &lt; 0.60 or (silent / dur) &gt; 0.35       # chorus vs loop
+snap_to_onsets(cues, chunk_wav)                    # 29 ms compute time, pre-offset</code></pre>
+        </div>
+      </article>
+
+      <article class="gate-card wide" id="gate-cloud" aria-labelledby="gate3-title">
+        <div class="gate-card-head">
+          <span class="gate-index">Gate 03</span>
+          <span class="gate-chip">Explicit policy routing &amp; Cloud 402 failover</span>
+        </div>
+        <h3 id="gate3-title">Cloud failover — when a paid route hits HTTP 402 mid-film</h3>
+        <div class="gate-grid">
+          <div class="gate-copy">
+            <span class="counter-label">Counterexample</span>
+            <p>An opt-in Cloud multimodal captioning run returned <strong>HTTP 402 Insufficient credits</strong> mid-film after the first chunk had already been processed. The wrong response would be to hang, restart from zero, or silently overwrite partial cues with an empty track.</p>
+            <p>Mode selection is explicit — This Mac, Cloud, or Offline — with <strong>extension-only Cloud consent</strong> required before any audio leaves the machine. On the translation side, static film context lives in the system prompt for prefix caching, compact key→text JSON ships in <code>batch=60</code>, and a truncated reply auto-halves the batch until it parses — <strong>−40% API calls</strong> (30 → 18 per 1,050 cues).</p>
+            <p>Worker exceptions propagate through a <code>worker_err</code> slot: <code>_put()</code> uses a 0.5 s timeout loop that checks both cancellation and worker death, the queue is drained on failure, and the error is re-raised after a bounded join. No deadlock, no silent cancellation. A Cloud 402 or transport error clears the partial pass and <strong>fails over cleanly to local Whisper</strong>; provenance updates to AI subs.</p>
+            <div class="measure-strip">
+              <div class="measure-item bad"><span>Before the gate</span><strong>Cloud chunk 2 → HTTP 402 · partial cues</strong></div>
+              <div class="measure-item good"><span>After the gate</span><strong>Local Whisper takes over · session saved</strong></div>
+            </div>
+            <div class="gate-cta-row">
+              <a class="btn btn-amber" href="demo.html#gate-failover">Trigger this failure live in the Playground →</a>
+            </div>
+          </div>
+          <pre class="codeblock" aria-label="Cloud failover and worker error propagation code"><code># engine/cloud_asr.py — fail fast on credit/auth errors
+if status in (400, 401, 402, 403, 404):
+    raise RuntimeError("cloud ASR failed: %s" % last)
+
+# engine/server.py — clean local failover, no partial overwrite
+try:
+    _cloud_pass(job, audio, workdir, plan)
+except captions.CancelledError:
+    raise
+except Exception as exc:
+    log("cloud pass failed (%s); falling back to local", exc)
+    with job.lock:
+        job.cues = []
+        job.version += 1
+# → local whisper.cpp path runs; provenance becomes AI subs</code></pre>
+        </div>
+      </article>
+
+      <article class="gate-card wide" id="gate-drift" aria-labelledby="gate4-title">
+        <div class="gate-card-head">
+          <span class="gate-index">Gate 04</span>
+          <span class="gate-chip">1-to-1 drift sync · t' = α·t + Δ · whitespace bug</span>
+        </div>
+        <h3 id="gate4-title">Drift sync — fit offset and speed, and fix the tokenizer that broke matching</h3>
+        <div class="gate-grid">
+          <div class="gate-copy">
+            <span class="counter-label">Counterexample</span>
+            <p>Real releases drift at PAL/NTSC speed: <code>23.976 → 25 fps</code> is a <strong>1.0427×</strong> stretch, not a constant delay. A single offset can't fix it; a cue that starts close at minute 2 is seconds late by minute 90.</p>
+            <p>The deeper bug was in matching. An early Latin tokenizer stripped whitespace <em>before</em> splitting words, turning <code>"hello there my friend"</code> into one giant token. Against <code>"hello there my friend today"</code> the similarity collapsed to <strong>0.0</strong>, so Check sync found nothing. The fix: extract word tokens <em>before</em> any whitespace stripping (CJK keeps character bigrams), lifting that pair above 0.8 similarity. Greedy <strong>1-to-1 matching</strong> (<code>_match_pairs</code>) then ensures each recognised line matches at most one cue — repeated phrases cannot inflate the count.</p>
+            <p><code>fit_alignment()</code> fits <code>t′ = α·t + Δ</code> with a constant median first, adopting a robust <strong>Theil-Sen median slope</strong> only when ≥6 pairs span ≥60 s, the slope is plausibly within 0.90–1.10, and the residual MAD improves. A <strong>multi-window gate</strong> requires <strong>≥8</strong> matched lines, ≥2 matched windows on feature-length films, and <strong>MAD ≤ 1.2 s</strong> before applying. Every shift snapshots the pre-sync timings, so <code>/align/undo</code> restores them exactly.</p>
+            <div class="measure-strip">
+              <div class="measure-item bad"><span>Before the fix</span><strong>Latin similarity 0.0 · α missed · cue drift</strong></div>
+              <div class="measure-item good"><span>After the fix</span><strong>α = 1.0427 · MAD 0.14 s · 11 lines · undoable</strong></div>
+            </div>
+            <div class="gate-cta-row">
+              <a class="btn btn-amber" href="demo.html#gate-drift">Trigger this failure live in the Playground →</a>
+            </div>
+          </div>
+          <pre class="codeblock" aria-label="Drift sync matching, fitting and undo code"><code># engine/captions.py — words BEFORE stripping whitespace
+def _shingles(text):
+    if _CJK_CHARS.search(text):
+        cleaned = re.sub(r"[\s\W_]+", "", text).lower()
+        return {cleaned[i:i + 2] for i in range(len(cleaned) - 1)}
+    return set(_WORD_CHARS.findall(text.lower()))  # latin words stay words
+
+# text_sim("hello there my friend",
+#          "hello there my friend today")  → 0.89 (was 0.0)
+
+_match_pairs(observations, cues, window=30.0, min_sim=0.5)  # 1-to-1 greedy
+fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
+# apply only if offset/scale meaningful, matches ≥ 8, windows ≥ 2, MAD ≤ 1.2 s
+# t′ = α·t + Δ   ·   /align/undo restores the snapshotted timings</code></pre>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="essay-section" id="benchmark" aria-labelledby="benchmark-title">
+    <div class="wrap">
+      <p class="eyebrow">03 · Reproducible benchmark</p>
+      <div class="bench-head">
+        <h2 class="sec-title" id="benchmark-title">Five fixtures, measured locally — not a vibe check.</h2>
+        <span class="badge-measured"><span class="dot" aria-hidden="true"></span>MEASURED LOCALLY</span>
+      </div>
+      <p class="sec-lede">A deterministic harness runs five rights-cleared fixtures across languages, timing drift, incorrect candidates, and retrieval failure, recording fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance, fallback cost, and failures. All five are <strong>synthetic fixtures</strong>, not commercial films; the separate full-film <em>Shadow</em> (2018) run supplies the real-world 2–8 s retrieval vs 11–17 min local ASR context. Reproduce with <a href="https://github.com/mattdani21/all-subs/blob/main/test/benchmark.py" target="_blank" rel="noopener"><code>test/benchmark.py</code></a>.</p>
+
+      <div class="method-note wide" aria-label="Benchmark methodology and provenance">
+        <strong>Methodology &amp; provenance:</strong> all five fixtures are <strong>rights-cleared synthetic fixtures</strong> generated deterministically offline by <code>test/benchmark.py</code> in an isolated temporary directory — <strong>not commercial films</strong>, with no copyrighted media, credentials, external network requests, or paid APIs. The <code>retrieve_median_ms</code> value (0.73 ms) times an in-memory coverage gate over a synthetic WebVTT track with 0 network calls; it is not a live network retrieval vs transcription comparison. The 12 s synthetic English TTS clip used for the ASR fallback includes Whisper model load in its RTF and is <strong>not linearly extrapolable</strong> to a two-hour film. That fixture keeps measured local compute separate from its failover: the 12 s local English TTS clip → local Whisper result is measured ($0.00 local compute), while the Cloud 402 failover is marked simulated — Cloud 402 failover: simulated, 0 network (simulated 402) — not a real paid API call. Separately, the original 116-minute <em>Shadow</em> (2018) run on the M3 / 8 GB machine took 11–17 min local ASR and ~$0.02–0.04 DeepSeek translation. Every fixture below carries its own provenance and configuration subline.
+      </div>
+
+      <div class="bench-meta wide" aria-label="Benchmark environment and hydration status">
+        <div class="bench-meta-item"><span>Hardware</span><strong id="bench-hardware" data-bench="hardware">Apple Silicon arm64 (10 cores) · 24 GB RAM · Darwin 25.6.0</strong></div>
+        <div class="bench-meta-item"><span>Whisper RTF</span><strong id="bench-rtf" data-bench="rtf">0.14× realtime (1,702.6 ms / 12 s clip)</strong></div>
+        <div class="bench-meta-item"><span>Gzip cue stream</span><strong id="bench-gzip" data-bench="gzip">10.2 KB → 2.1 KB (−78.9% gzip)</strong></div>
+        <div class="bench-meta-item"><span>Measured</span><strong id="bench-timestamp" data-bench="timestamp">2026-12-19T13:58:58Z</strong></div>
+      </div>
+
+      <div class="table-wrap wide" tabindex="0" role="region" aria-labelledby="bench-caption">
+        <table>
+          <caption id="bench-caption">5-fixture benchmark — expected vs observed decisions and key measurements · Apple Silicon arm64 / 10-core / 24 GB RAM</caption>
+          <thead>
+            <tr>
+              <th scope="col">Fixture</th>
+              <th scope="col">Gate / Category</th>
+              <th scope="col">Expected</th>
+              <th scope="col">Observed</th>
+              <th scope="col">Key Measurement</th>
+              <th scope="col">Cost</th>
+            </tr>
+          </thead>
+          <tbody id="bench-rows">
+            <tr data-fixture="zh-en-clean-retrieve">
+              <th scope="row">zh-en-clean-retrieve<small class="fixture-meta">Rights-cleared synthetic 80-cue ZH→EN WebVTT (zh -> en) · config: 60–6600 s of 6960 s film · 7 latency runs · 0 network</small></th>
+              <td data-label="Gate / Category">Gate 1 · Coverage / retrieval</td>
+              <td data-label="Expected"><strong>Retrieve · accept</strong></td>
+              <td data-label="Observed" class="observed-ok"><strong>Accepted</strong></td>
+              <td data-label="Key Measurement">0.73 ms local gate · 80 cues · 10.2 KB → 2.1 KB (−78.9% gzip)</td>
+              <td data-label="Cost">$0.00</td>
+            </tr>
+            <tr data-fixture="wrong-cut-overrun-negative">
+              <th scope="row">wrong-cut-overrun-negative<small class="fixture-meta">Rights-cleared synthetic 138-min EN WebVTT (en -> en) + 2 Wyzie ad lines · config: 119% of 6960 s film · providers.accept() · 0 network</small></th>
+              <td data-label="Gate / Category">Gate 1 · Coverage / negative fixture</td>
+              <td data-label="Expected"><strong>Reject</strong></td>
+              <td data-label="Observed" class="observed-bad"><strong>Rejected at gate</strong></td>
+              <td data-label="Key Measurement">119% runtime (+22 min past credits) · 2 ads stripped · 0 false accepts</td>
+              <td data-label="Cost">$0.00 · no cues shown</td>
+            </tr>
+            <tr data-fixture="rain-silence-hallucination-negative">
+              <th scope="row">rain-silence-hallucination-negative<small class="fixture-meta">Rights-cleared synthetic 24 s 16 kHz WAV (zh -> en) + 6 candidate ASR segments · config: 4 hallucination / 2 genuine, −45 dB silence · 350 ms is onset shift, not compute (~29 ms)</small></th>
+              <td data-label="Gate / Category">Gate 2 · Silence &amp; speech-rate / negative fixture</td>
+              <td data-label="Expected"><strong>Drop hallucination</strong></td>
+              <td data-label="Observed" class="observed-bad"><strong>4 dropped · 2 kept</strong></td>
+              <td data-label="Key Measurement">4 hallucinations dropped · 2 speech cues kept · 350 ms onset snap (0.0 s err)</td>
+              <td data-label="Cost">$0.00 · local</td>
+            </tr>
+            <tr data-fixture="pal-ntsc-drift-sync">
+              <th scope="row">pal-ntsc-drift-sync<small class="fixture-meta">Rights-cleared synthetic 15-cue EN/ZH fixture (en / zh) + 3 distractors · config: injected α 1.0427, +1.80 s offset, 3 windows · 0 network</small></th>
+              <td data-label="Gate / Category">Gate 4 · Sync &amp; drift</td>
+              <td data-label="Expected"><strong>Fit drift · apply</strong></td>
+              <td data-label="Observed" class="observed-ok"><strong>Corrected · undoable</strong></td>
+              <td data-label="Key Measurement">α = 1.0427 · +1.80 s · 15/15 1-to-1 (3 windows, 3 distractors ignored) · 0.0 s err</td>
+              <td data-label="Cost">$0.00 · local</td>
+            </tr>
+            <tr data-fixture="en-retrieval-miss-asr">
+              <th scope="row">en-retrieval-miss-asr<small class="fixture-meta">Rights-cleared synthetic 12 s local English TTS WAV (en -> en) · config: local whisper-cli large-v3-turbo (model load included), Cloud 402 simulated, 0 network</small></th>
+              <td data-label="Gate / Category">Retrieval miss (en -> en) → local Whisper fallback</td>
+              <td data-label="Expected"><strong>Fallback to local ASR</strong></td>
+              <td data-label="Observed" class="observed-bad"><strong>Fallback completed</strong></td>
+              <td data-label="Key Measurement">Measured: 12 s local English TTS clip · 1,702.6 ms local Whisper · RTF 0.14× · $0.00 local compute · Cloud 402 failover: simulated, 0 network (simulated 402)</td>
+              <td data-label="Cost">$0.00 local compute</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note wide">Static fallback rows above mirror the measured five-fixture run on Apple Silicon arm64 / 10-core / 24 GB RAM; the original <em>Shadow</em> 116-minute film route timings were measured on an M3 / 8 GB machine. The 12 s synthetic TTS clip is not the 116-minute film: its measured 1,702.6 ms RTF includes model load and is not linearly extrapolable to a 2-hour film; separately, the full-film <em>Shadow</em> run took 11–17 min local ASR and ~$0.02–0.04 DeepSeek translation. The table works with JavaScript off. When served over HTTP(S), a small progressive script fetches <code>./data/benchmark-results.json</code> (sanitized results only — no credentials, no media) and hydrates exact hardware, measured Whisper RTF, gzip byte savings, timestamp, and per-fixture observed decision, measurement and cost fields. If a JSON field is absent, the embedded fallback cell stays in place — cells are never overwritten with blank text.</p>
+
+      <div class="bench-tabs wide">
+        <div class="tablist" role="tablist" aria-label="Benchmark evidence" focusgroup="tablist nomemory">
+          <button type="button" class="tab" role="tab" id="btab-run" aria-selected="true" tabindex="0">Reproduce locally</button>
+          <button type="button" class="tab" role="tab" id="btab-record" aria-selected="false" tabindex="-1">What the harness records</button>
+          <button type="button" class="tab" role="tab" id="btab-json" aria-selected="false" tabindex="-1">Hydration contract</button>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="btab-run">
+          <div class="panel-inner">
+            <div class="panel-top">
+              <span class="panel-title">Terminal · deterministic five-fixture check</span>
+              <span class="copy-cluster">
+                <span class="copy-tip" role="status" data-for="cmd-bench"></span>
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-bench" aria-label="Copy benchmark check command">Copy</button>
+              </span>
+            </div>
+            <pre class="cmd" id="cmd-bench"><code>git clone https://github.com/mattdani21/all-subs.git
+cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
+            <p>The harness needs the repo's fixture media and local tools; it has no hosted dependency. <code>--check</code> fails the run if a designated negative fixture is incorrectly accepted.</p>
+          </div>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="btab-record" hidden="until-found">
+          <div class="panel-inner">
+            <ul>
+              <li><strong>Fixture &amp; provenance</strong> — identifier, rights-cleared <em>synthetic</em> source description, language pair, duration and offline generation; no commercial films or copyrighted media.</li>
+              <li><strong>Configuration</strong> — route, thresholds, chunk schedule, synthetic input sizes, serialization and 0 network calls; Fixture 5 marks its Cloud 402 failover as simulated.</li>
+              <li><strong>Expected outcome</strong> — accept / reject / sync / fallback, declared before running.</li>
+              <li><strong>Observed decision</strong> — what the router actually chose, including wrong-cut, hallucination, drift and fallback cases.</li>
+              <li><strong>Measurements</strong> — latency, alignment error (residual error, scale, offset), acceptance, local compute cost, and failure notes; <code>retrieve_median_ms</code> is an in-memory gate timing, not live network retrieval.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div role="tabpanel" aria-labelledby="btab-json" hidden="until-found">
+          <div class="panel-inner">
+            <p>The page reads only sanitized output from <code>./data/benchmark-results.json</code>. Expected fields: <code>generated_at</code>, <code>hardware</code> (<code>os</code>, <code>arch</code>, <code>cpu_count</code>, <code>ram_gb</code>), <code>summary.asr_rtf</code>, and a <code>fixtures</code> list keyed by fixture id with <code>expected_outcome</code>, <code>observed_decision</code>, and a <code>measurements</code> object. Missing or partial fields leave the embedded static fallback untouched — blank values never replace a populated cell.</p>
+            <pre class="codeblock" aria-label="Example sanitized benchmark JSON shape"><code>{
+  "generated_at": "2026-12-19T13:58:58Z",
+  "hardware": { "os": "Darwin 25.6.0", "arch": "arm64", "cpu_count": 10, "ram_gb": 24.0 },
+  "summary": { "total_fixtures": 5, "passed": 5, "asr_rtf": 0.1419 },
+  "fixtures": [
+    { "fixture": "wrong-cut-overrun-negative",
+      "expected_outcome": "REJECT", "observed_decision": "REJECT",
+      "measurements": { "estimated_cost_usd": 0.0, "false_accepts": 0, "ads_removed": 2 } }
+  ]
+}</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <aside class="limits wide" id="limits" aria-labelledby="limits-title">
+        <h3 id="limits-title">Failures &amp; Known Limits</h3>
+        <ul>
+          <li><strong>Retrieval can miss entirely.</strong> The <code>en-retrieval-miss-asr</code> fixture exercises a retrieval miss on a rights-cleared synthetic 12 s local English TTS clip (<code>en -> en</code>): measured <strong>1,702.6 ms</strong> local Whisper (<strong>RTF 0.14×</strong>, including model load) at <strong>$0.00 local compute</strong>, with the Cloud 402 failover <strong>simulated (0 network)</strong>. That 12 s RTF is not linearly extrapolable to a two-hour film; separately, the full-film <em>Shadow</em> (2018) run on the M3 / 8 GB machine took 11–17 min local ASR and ~$0.02–0.04 DeepSeek translation, not 2–8 seconds. Retrieval-first is fast only when a trustworthy track exists.</li>
+          <li><strong>Coverage cannot detect a same-length wrong film.</strong> 70–105% is a plausibility gate, not semantic proof. Same-runtime wrong tracks still require transcript inspection, Title/IMDb override, or Check sync.</li>
+          <li><strong>Check sync is conservative by design.</strong> It refuses to shift when fewer than 8 lines match, fewer than 2 windows match on feature-length films, or MAD exceeds 1.2 s. Cross-language tracks produce few matches and are reported rather than shifted.</li>
+          <li><strong>ASR hallucinations are reduced, not eliminated.</strong> Silence skip, CPS and weak-repeat gates catch the observed rain/score failures, but unusual music, very quiet dialogue, or repeated sung lines can still slip through — or be over-filtered.</li>
+          <li><strong>Cloud failover is not free or instant.</strong> Chunks sent before a 402 may already be billed, and the local Whisper fallback still takes local time. The session is preserved; the compute is not conjured away.</li>
+          <li><strong>Measurement scope.</strong> The reproduced five-fixture benchmark ran on an Apple Silicon arm64 (10-core, 24 GB RAM) Mac, while the original 116-minute <em>Shadow</em> film route timings were measured on an M3 / 8 GB machine — these are reproducible regression measurements, not a universal leaderboard. No DRM (Netflix/Prime/Disney+), macOS-first, unsigned engine, and browser gate traces are simulations rather than live engine runs.</li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+
+  <section class="essay-section" id="trust" aria-labelledby="trust-title">
+    <div class="wrap">
+      <p class="eyebrow">04 · Security &amp; trust boundary</p>
+      <h2 class="sec-title" id="trust-title">Localhost Is Not a Trust Boundary</h2>
+      <div class="prose">
+        <p>Binding an engine to <code>127.0.0.1</code> stops other machines on the LAN. It does not stop a web page in your browser from making requests to your own loopback port. v0.5.0 treats the local engine as a privileged service and hardens the path between the extension and that service.</p>
+      </div>
+      <div class="trust-grid wide">
+        <article class="trust-card">
+          <h3><span class="dot" aria-hidden="true"></span>Pairing token on every request</h3>
+          <p>A random per-install Bearer token is written atomically with <code>0600</code> permissions. The extension pairs through the loopback <code>/pair</code> page, stores the token itself, and content scripts can never override it with a draft value.</p>
+        </article>
+        <article class="trust-card">
+          <h3><span class="dot" aria-hidden="true"></span>Host, Origin &amp; Content-Type checks</h3>
+          <p>Requests must arrive with an allowed <code>Host</code> (<code>127.0.0.1</code>, <code>localhost</code>, loopback IPv6) and a loopback or <code>chrome-extension://</code> <code>Origin</code>. CORS echoes the validated origin, never <code>*</code>. JSON writes require <code>Content-Type: application/json</code> (415 otherwise), blocking preflighted cross-site writes.</p>
+        </article>
+        <article class="trust-card">
+          <h3><span class="dot" aria-hidden="true"></span>Content-script allowlist &amp; <code>e.isTrusted</code></h3>
+          <p>The background proxy permits only known routes for content scripts and blocks <code>/api/config</code> unless the caller is an extension-owned page. Page scripts cannot read or write API keys, and injected UI handlers reject events where <code>e.isTrusted === false</code>.</p>
+        </article>
+        <article class="trust-card">
+          <h3><span class="dot" aria-hidden="true"></span>Extension-only Cloud consent</h3>
+          <p>Cloud audio is off by default and authorized only in extension settings. Even an authorized content script cannot submit a Cloud job until the user has checked the explicit consent box and configured their own key. Offline mode enforces a strict <strong>zero-network</strong> guarantee for local jobs.</p>
+        </article>
+      </div>
+      <div class="trust-line wide">
+        <strong>Defense in depth:</strong> <code>Host</code>/<code>Origin</code>/<code>Content-Type</code> validation, a <code>0600</code> Bearer pairing token, the content-script <code>/api/config</code> restriction, <code>e.isTrusted</code> click checks, and extension-only Cloud consent defend against untrusted web pages reaching the loopback API or silently triggering paid Cloud runs. No single layer is assumed to be sufficient on its own.
+      </div>
+    </div>
+  </section>
+
+  <section class="essay-section" id="try" aria-labelledby="try-title">
+    <div class="wrap">
+      <p class="eyebrow">05 · Try it in 10 seconds</p>
+      <h2 class="sec-title" id="try-title">Try It in 10 Seconds (Zero Install vs Full Engine)</h2>
+      <p class="sec-lede">There are three honest tiers here. None of them requires you to confuse a browser simulation with a measured run or with the installed extension.</p>
+
+      <div class="table-wrap wide" tabindex="0" role="region" aria-labelledby="tiers-caption">
+        <table>
+          <caption id="tiers-caption">Capability tiers — what runs, what is real, and what you need</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tier</th>
+              <th scope="col">What runs</th>
+              <th scope="col">Real vs simulated</th>
+              <th scope="col">Setup</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Browser Playground<br><code>demo.html</code></th>
+              <td data-label="What runs"><strong>Simulated routes &amp; gates</strong> plus a real open Shadow DOM renderer, real client-side <code>.srt</code>/<code>.vtt</code> parser and exporter, and searchable transcript seek.</td>
+              <td data-label="Real vs simulated"><strong>Simulated:</strong> route traces, Whisper timings and the four gate failure runs execute deterministically in-browser — no engine, no credentials, no external media. <strong>Real:</strong> overlay styling, dual-cue logic, parser, exporter.</td>
+              <td data-label="Setup">Zero install. Open the page; drop a subtitle file or trigger a gate.</td>
+            </tr>
+            <tr>
+              <th scope="row">Extension Alone<br>(Engine-Free Mode)</th>
+              <td data-label="What runs">Real Chrome overlay on web videos for instant drag-and-drop <code>.srt</code>/<code>.vtt</code> playback, bilingual styling, offset nudge, searchable transcript seek, and <code>.vtt</code>/<code>.srt</code> export.</td>
+              <td data-label="Real vs simulated"><strong>Real Extension capability.</strong> Parsed entirely in the browser page — no local server needed and nothing uploaded, even offline.</td>
+              <td data-label="Setup">Load the unpacked extension; no engine or API key required for dropped files.</td>
+            </tr>
+            <tr>
+              <th scope="row">Extension + Local Mac Engine<br><code>./allsubs start</code></th>
+              <td data-label="What runs">Real YouTube / site-native / Wyzie retrieval, local Apple Silicon <code>whisper.cpp</code>, prefix-cached DeepSeek translation, 1-to-1 audio Check sync with undo, and optional explicit-consent Cloud mode.</td>
+              <td data-label="Real vs simulated"><strong>Measured / real pipeline.</strong> Same engine and gates recorded in the benchmark above, running against the actual video and audio.</td>
+              <td data-label="Setup">macOS + terminal clone; pair the extension with the local Bearer token.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="drop-cta wide">
+        <p><strong>Have a <code>.srt</code> or <code>.vtt</code> file?</strong> Drop it onto the browser playground or any video in the extension — works even without the local engine.</p>
+        <a class="btn btn-ok" href="demo.html#drop">Drop your own subtitles in the Playground →</a>
+      </div>
+
+      <div class="cmd-grid wide">
+        <div class="cmd-block">
+          <div class="panel-inner">
+            <div class="panel-top">
+              <span class="panel-title">Terminal · local deterministic proof</span>
+              <span class="copy-cluster">
+                <span class="copy-tip" role="status" data-for="cmd-demo-essay"></span>
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-demo-essay" aria-label="Copy local demo command">Copy</button>
+              </span>
+            </div>
+            <pre class="cmd" id="cmd-demo-essay"><code>git clone https://github.com/mattdani21/all-subs.git
+cd all-subs &amp;&amp; ./allsubs demo</code></pre>
+            <p>Deterministic fixture, zero API keys: retrieval, gates and overlay in about ten seconds.</p>
+          </div>
+        </div>
+        <div class="cmd-block">
+          <div class="panel-inner">
+            <div class="panel-top">
+              <span class="panel-title">Terminal · benchmark regression check</span>
+              <span class="copy-cluster">
+                <span class="copy-tip" role="status" data-for="cmd-bench-essay"></span>
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-bench-essay" aria-label="Copy benchmark check command">Copy</button>
+              </span>
+            </div>
+            <pre class="cmd" id="cmd-bench-essay"><code>git clone https://github.com/mattdani21/all-subs.git
+cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
+            <p>Re-runs the five rights-cleared fixtures and fails if a designated negative fixture is incorrectly accepted.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="footer-row">
+      <div class="footer-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+            <polygon points="26,12 26,30 42,21" fill="#9aa4b2"/>
+            <rect x="12" y="36" width="40" height="7" rx="3.5" fill="#ffb454"/>
+            <rect x="8" y="48" width="32" height="7" rx="3.5" fill="#f2f5fa"/>
+            <rect x="44" y="48" width="12" height="7" rx="3.5" fill="#f2f5fa"/>
+          </svg>
+        </span>
+        <span>All Subs <span style="color:var(--muted); font-weight:500">· v0.5.0 · MIT</span></span>
+      </div>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="index.html">Home</a>
+        <a href="demo.html">Interactive Demo</a>
+        <a href="demo.html#gates">4-Gates Failure Lab</a>
+        <a href="https://github.com/mattdani21/all-subs" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/mattdani21/all-subs/releases/latest" target="_blank" rel="noopener">Releases v0.5.0</a>
+        <a href="index.html#privacy">Privacy</a>
+      </nav>
+    </div>
+    <p class="footer-fine">MIT · built by <a href="https://github.com/mattdani21" target="_blank" rel="noopener">Matt</a>. The film frame is <em>Shadow</em> (2018), used only to demonstrate the tool. No hosted infrastructure, no analytics. Static page loads only local assets and <code>./data/benchmark-results.json</code>.</p>
+  </div>
+</footer>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ── Copy buttons (Invoker Commands + single-path fallback) ──── */
+  const copyTimers = new WeakMap();
+
+  async function copy(targetId, btn) {
+    const target = document.getElementById(targetId);
+    if (!target) return;
+    const tip = document.querySelector('.copy-tip[data-for="' + targetId + '"]') ||
+                (btn && btn.parentElement ? btn.parentElement.querySelector('.copy-tip') : null);
+    const text = target.textContent.replace(/\n$/, '').trim();
+    let ok = true;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('clipboard unavailable');
+      }
+    } catch (_) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (_) {
+        ok = false;
+      }
+    }
+    if (!tip) return;
+    const base = ok ? 'Copied to clipboard' : 'Copy failed — select manually';
+    const msg = tip.textContent === base ? base + '\u00A0' : base;
+    tip.textContent = msg;
+    tip.classList.add('show');
+    const prev = copyTimers.get(tip);
+    if (prev) clearTimeout(prev);
+    copyTimers.set(tip, setTimeout(() => tip.classList.remove('show'), 1900));
+  }
+
+  if ('CommandEvent' in window) {
+    document.addEventListener('command', (e) => {
+      if (e.command !== '--copy') return;
+      const btn = e.source || (e.target && e.target.closest ? e.target.closest('button[command="--copy"]') : null);
+      if (!btn) return;
+      const targetId = btn.getAttribute('commandfor');
+      if (targetId) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        copy(targetId, btn);
+      }
+    }, true);
+  } else {
+    document.addEventListener('click', (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('button.copy-btn[command="--copy"]') : null;
+      if (!btn) return;
+      copy(btn.getAttribute('commandfor'), btn);
+    }, true);
+  }
+
+  /* ── Accessible tabs (hidden="until-found" + beforematch) ────── */
+  const tablists = Array.from(document.querySelectorAll('[role="tablist"][data-tabs], [role="tablist"][aria-label="Benchmark evidence"]'));
+  for (const tablist of tablists) {
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    const panels = new Map(
+      Array.from(document.querySelectorAll('[role="tabpanel"]'))
+        .filter((p) => tabs.some((t) => t.id === p.getAttribute('aria-labelledby')))
+        .map((p) => [p.getAttribute('aria-labelledby'), p])
+    );
+
+    function selectTab(tab, focus) {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        const panel = panels.get(t.id);
+        if (!panel) continue;
+        if (on) panel.removeAttribute('hidden');
+        else panel.setAttribute('hidden', 'until-found');
+      }
+      if (focus) tab.focus();
+    }
+
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => selectTab(tab, false));
+    }
+
+    tablist.addEventListener('keydown', (e) => {
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0) return;
+      let next = current;
+      if (e.key === 'ArrowRight') next = (current + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      else return;
+      e.preventDefault();
+      selectTab(tabs[next], true);
+    });
+
+    for (const [tabId, panel] of panels) {
+      panel.addEventListener('beforematch', () => {
+        const tab = document.getElementById(tabId);
+        if (tab) selectTab(tab, false);
+      });
+    }
+  }
+})();
+
+/* ── 18-second showcase player (no aria-pressed; reduced-motion safe) ── */
+(() => {
+  'use strict';
+  const video = document.getElementById('essay-demo-video');
+  const frame = document.getElementById('essay-showcase-frame');
+  const btn = document.getElementById('essay-video-toggle');
+  const fallbackLink = document.getElementById('essay-video-fallback-link');
+  const gifFallback = document.getElementById('essay-showcase-fallback');
+  if (!video || !frame || !btn) return;
+  const label = btn.querySelector('.pt-label');
+  const icon = btn.querySelector('.pt-icon');
+  const mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let failed = false;
+  let autoplayTried = false;
+
+  function sync() {
+    const playing = !video.paused && !video.ended;
+    btn.dataset.playing = playing ? 'true' : 'false';
+    if (label) label.textContent = playing ? 'Pause preview' : 'Play 18s preview';
+    if (icon) icon.textContent = playing ? '❚❚' : '▶';
+    btn.setAttribute('aria-label', playing ? 'Pause 18-second showcase preview' : 'Play 18-second showcase preview');
+  }
+
+  function markReady() {
+    if (failed) return;
+    frame.classList.add('has-video');
+    sync();
+    if (!mqReduce.matches && !autoplayTried) {
+      autoplayTried = true;
+      video.play().catch(() => {});
+    }
+  }
+  function markFailed() {
+    failed = true;
+    frame.classList.remove('has-video');
+    btn.hidden = true;
+    if (fallbackLink) fallbackLink.hidden = false;
+    sync();
+  }
+  function markGifFailed() {
+    frame.classList.add('gif-failed');
+  }
+
+  ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach((ev) => video.addEventListener(ev, markReady));
+  video.addEventListener('play', sync);
+  video.addEventListener('pause', sync);
+  video.addEventListener('ended', sync);
+  video.addEventListener('error', markFailed);
+  const source = video.querySelector('source');
+  if (source) source.addEventListener('error', markFailed);
+  if (gifFallback) {
+    gifFallback.addEventListener('error', markGifFailed);
+    if (gifFallback.complete && gifFallback.naturalWidth === 0) markGifFailed();
+  }
+
+  btn.addEventListener('click', () => {
+    if (failed) return;
+    if (video.paused) {
+      video.play().catch((err) => {
+        if (err && err.name !== 'NotAllowedError') markFailed();
+      });
+    } else {
+      video.pause();
+    }
+  });
+
+  function onMotionChange() {
+    if (mqReduce.matches) video.pause();
+  }
+  if (typeof mqReduce.addEventListener === 'function') mqReduce.addEventListener('change', onMotionChange);
+
+  if (video.error) markFailed();
+  else if (video.readyState >= 1) markReady();
+  sync();
+})();
+
+/* ── Benchmark hydration from sanitized ./data/benchmark-results.json ── */
+(() => {
+  'use strict';
+  const setText = (id, value) => {
+    if (value == null) return;
+    const str = String(value).trim();
+    if (!str) return;
+    const el = document.getElementById(id);
+    if (el) el.textContent = str;
+  };
+  const num = (value) => {
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const fmtPlain = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    if (Math.abs(v - Math.round(v)) < 1e-9) return String(Math.round(v));
+    return String(Math.round(v * 10000) / 10000);
+  };
+  const fmtPct = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    return Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+  };
+  const fmtErr = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    if (Math.abs(v) < 1e-9) return '0.0';
+    return String(Math.round(v * 1000) / 1000);
+  };
+  const withCommas = (n, digits) => {
+    const fixed = Number(n).toFixed(digits == null ? 0 : digits);
+    const parts = fixed.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+  };
+  const kb = (bytes) => (Number(bytes) / 1000).toFixed(1) + ' KB';
+  const fmtScale = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    return String(Number(v.toFixed(5)));
+  };
+  const text = (value) => {
+    if (value == null) return '';
+    if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+    if (Array.isArray(value)) return value.map(text).filter(Boolean).join(' · ');
+    if (typeof value === 'object') {
+      return [value.chip || value.cpu || value.model || value.name || value.label,
+              value.ram_gb != null ? fmtPlain(value.ram_gb) + ' GB RAM' : '',
+              value.os || ''].map((x) => (x == null ? '' : String(x).trim())).filter(Boolean).join(' · ');
+    }
+    return '';
+  };
+  function findDeep(obj, keys, depth) {
+    if (!obj || typeof obj !== 'object' || depth > 4) return undefined;
+    for (const k of keys) {
+      if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] != null) return obj[k];
+    }
+    for (const v of Object.values(obj)) {
+      if (v && typeof v === 'object') {
+        const hit = findDeep(v, keys, depth + 1);
+        if (hit !== undefined) return hit;
+      }
+    }
+    return undefined;
+  }
+  function getFixtures(data) {
+    if (!data || typeof data !== 'object') return [];
+    if (Array.isArray(data.fixtures)) return data.fixtures;
+    if (Array.isArray(data.results)) return data.results;
+    if (Array.isArray(data.rows)) return data.rows;
+    return [];
+  }
+  function fixtureById(data, id) {
+    return getFixtures(data).find((row) => row && (row.fixture || row.id || row.name) === id) || null;
+  }
+  function formatHardware(hw) {
+    if (!hw) return '';
+    if (typeof hw === 'string') return hw.trim();
+    if (typeof hw !== 'object') return String(hw);
+    const parts = [];
+    const arch = hw.arch || hw.chip || hw.cpu || hw.model || hw.name;
+    const cores = num(hw.cpu_count != null ? hw.cpu_count : (hw.cores != null ? hw.cores : hw.cpu_cores));
+    if (arch) {
+      let chip = String(arch).trim();
+      if (cores != null) chip += ' (' + fmtPlain(cores) + (Math.round(cores) === 1 ? ' core' : ' cores') + ')';
+      parts.push(chip);
+    } else if (cores != null) {
+      parts.push(fmtPlain(cores) + (Math.round(cores) === 1 ? ' core' : ' cores'));
+    }
+    const ram = num(hw.ram_gb != null ? hw.ram_gb : (hw.memory_gb != null ? hw.memory_gb : null));
+    if (ram != null) parts.push(fmtPlain(ram) + ' GB RAM');
+    else if (hw.memory) parts.push(String(hw.memory).trim());
+    if (hw.os) parts.push(String(hw.os).trim());
+    return parts.filter(Boolean).join(' · ');
+  }
+  function formatRtf(data) {
+    const summary = data && data.summary && typeof data.summary === 'object' ? data.summary : {};
+    let fx = fixtureById(data, 'en-retrieval-miss-asr');
+    if (!fx) {
+      fx = getFixtures(data).find((row) => row && row.measurements && typeof row.measurements === 'object' && row.measurements.asr_rtf != null) || null;
+    }
+    const m = fx && fx.measurements && typeof fx.measurements === 'object' ? fx.measurements : {};
+    let rtf = num(summary.asr_rtf);
+    if (rtf == null) rtf = num(m.asr_rtf);
+    if (rtf == null) rtf = num(findDeep(data, ['whisper_rtf', 'rtf', 'whisper_speed', 'speed_ratio'], 0));
+    if (rtf == null) return '';
+    let latency = num(m.asr_latency_ms != null ? m.asr_latency_ms : m.latency_ms);
+    const clip = num(m.clip_seconds != null ? m.clip_seconds : (fx && fx.configuration ? fx.configuration.clip_seconds : null));
+    if (latency == null && clip != null) latency = rtf * clip * 1000;
+    let out = rtf.toFixed(2) + '× realtime';
+    if (latency != null) {
+      out += ' (' + withCommas(latency, 1) + ' ms';
+      if (clip != null) out += ' / ' + fmtPlain(clip) + ' s clip';
+      out += ')';
+    } else {
+      out += ' (local Whisper)';
+    }
+    return out;
+  }
+  function formatGzip(data) {
+    let fx = fixtureById(data, 'zh-en-clean-retrieve');
+    if (!fx) {
+      fx = getFixtures(data).find((row) => row && row.measurements && typeof row.measurements === 'object' && row.measurements.raw_bytes != null && (row.measurements.gzip_bytes != null || row.measurements.gzipped_bytes != null)) || null;
+    }
+    const m = fx && fx.measurements && typeof fx.measurements === 'object' ? fx.measurements : {};
+    let raw = num(m.raw_bytes);
+    let zipped = num(m.gzip_bytes != null ? m.gzip_bytes : m.gzipped_bytes);
+    let saved = num(m.gzip_reduction_pct != null ? m.gzip_reduction_pct : (m.saved_pct != null ? m.saved_pct : m.reduction_pct));
+    if (raw == null || zipped == null) {
+      const g = data && typeof data === 'object' ? (data.gzip || data.gzip_stats || data.gzip_savings) : null;
+      if (typeof g === 'string' && g.trim()) return g.trim();
+      if (g && typeof g === 'object') {
+        raw = num(g.raw_bytes != null ? g.raw_bytes : g.raw);
+        zipped = num(g.gzipped_bytes != null ? g.gzipped_bytes : (g.gzip_bytes != null ? g.gzip_bytes : g.after_bytes));
+        saved = num(g.saved_pct != null ? g.saved_pct : (g.gzip_reduction_pct != null ? g.gzip_reduction_pct : g.reduction_pct));
+      }
+    }
+    if (raw == null) raw = num(findDeep(data, ['raw_bytes', 'cue_stream_bytes'], 0));
+    if (zipped == null) zipped = num(findDeep(data, ['gzipped_bytes', 'gzip_bytes'], 0));
+    if (saved == null) saved = num(findDeep(data, ['gzip_saved_pct', 'gzip_reduction_pct', 'saved_pct'], 0));
+    if (raw == null || zipped == null) return '';
+    return kb(raw) + ' → ' + kb(zipped) + (saved != null ? ' (−' + fmtPct(saved) + '% gzip)' : '');
+  }
+  function formatExpected(row) {
+    const raw = row && (row.expected_outcome || row.expected);
+    if (raw == null) return '';
+    if (typeof raw !== 'string') return text(raw);
+    switch (raw.trim().toUpperCase()) {
+      case 'ACCEPT': return 'Retrieve · accept';
+      case 'REJECT': return 'Reject';
+      case 'REJECT_HALLUCINATIONS': return 'Drop hallucination';
+      case 'ALIGN_DRIFT': return 'Fit drift · apply';
+      case 'FALLBACK_ASR': return 'Fallback to local ASR';
+      default: return raw.trim();
+    }
+  }
+  function formatObserved(row) {
+    const raw = row && (row.observed_decision || row.observed || row.decision);
+    if (raw == null) return '';
+    if (typeof raw !== 'string') return text(raw);
+    const key = raw.trim().toUpperCase();
+    const m = row && row.measurements && typeof row.measurements === 'object' ? row.measurements : {};
+    switch (key) {
+      case 'ACCEPT': return 'Accepted';
+      case 'REJECT': return 'Rejected at gate';
+      case 'REJECT_HALLUCINATIONS': {
+        const dropped = num(m.hallucinations_dropped);
+        let kept = num(m.cues_out);
+        if (kept == null && dropped != null) {
+          const inCues = num(m.cues_in);
+          if (inCues != null) kept = inCues - dropped;
+        }
+        if (dropped != null && kept != null) return fmtPlain(dropped) + ' dropped · ' + fmtPlain(kept) + ' kept';
+        if (dropped != null) return fmtPlain(dropped) + ' dropped';
+        return 'Hallucinations dropped';
+      }
+      case 'ALIGN_DRIFT': return 'Corrected · undoable';
+      case 'ALIGN_ABSTAIN': return 'No change · abstained';
+      case 'FALLBACK_ASR': return 'Fallback completed';
+      case 'ASR_FAILED': return 'ASR failed';
+      default: {
+        const cleaned = raw.trim().replace(/_/g, ' ').toLowerCase();
+        return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
+      }
+    }
+  }
+  function formatCost(row) {
+    if (!row || typeof row !== 'object') return '';
+    const m = row.measurements && typeof row.measurements === 'object' ? row.measurements : {};
+    const direct = row.cost != null ? row.cost : row.fallback_cost;
+    if (direct != null) {
+      const t = typeof direct === 'string' ? direct.trim() : text(direct).trim();
+      if (t) return t;
+    }
+    if (typeof m.estimated_cost_usd === 'string' && m.estimated_cost_usd.trim()) return m.estimated_cost_usd.trim();
+    const usd = num(m.estimated_cost_usd);
+    if (usd == null) return '';
+    if (Math.abs(usd) < 0.005) return '$0.00';
+    return '$' + usd.toFixed(2);
+  }
+  function formatMeasurement(row) {
+    if (!row || typeof row !== 'object') return '';
+    const m = row.measurements;
+    if (typeof m === 'string') return m.trim();
+    if (!m || typeof m !== 'object') {
+      const flat = row.measurement || row.key_measurement;
+      return typeof flat === 'string' ? flat.trim() : '';
+    }
+    const cfg = row.configuration && typeof row.configuration === 'object' ? row.configuration : {};
+    const id = row.fixture || row.id || row.name || '';
+    const parts = [];
+    const push = (s) => { if (s != null && String(s).trim() !== '') parts.push(String(s).trim()); };
+    const latency = num(m.latency_ms);
+
+    if (id === 'zh-en-clean-retrieve') {
+      if (latency != null) push(withCommas(latency, 2) + ' ms local gate');
+      const cues = num(m.cues_out != null ? m.cues_out : m.cues_in);
+      if (cues != null) push(fmtPlain(cues) + ' cues');
+      const raw = num(m.raw_bytes);
+      const zipped = num(m.gzip_bytes != null ? m.gzip_bytes : m.gzipped_bytes);
+      const saved = num(m.gzip_reduction_pct != null ? m.gzip_reduction_pct : m.saved_pct);
+      if (raw != null && zipped != null) {
+        push(kb(raw) + ' → ' + kb(zipped) + (saved != null ? ' (−' + fmtPct(saved) + '% gzip)' : ''));
+      }
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'wrong-cut-overrun-negative') {
+      const ratio = num(m.runtime_ratio_pct != null ? m.runtime_ratio_pct : cfg.runtime_ratio_pct);
+      const reason = m.gate_reason || '';
+      let overMin = num(m.overrun_minutes);
+      if (overMin == null) {
+        const mm = String(reason).match(/runs\s+(\d+(?:\.\d+)?)\s*min\s+past/i);
+        if (mm) overMin = mm[1];
+      }
+      if (ratio != null) push(fmtPlain(ratio) + '% runtime' + (overMin != null ? ' (+' + fmtPlain(overMin) + ' min past credits)' : ''));
+      else if (reason) push(reason);
+      // Observed count only: never substitute input configuration values as results.
+      const ads = num(m.ads_removed);
+      if (ads != null) push(fmtPlain(ads) + ' ads stripped');
+      const fa = num(m.false_accepts);
+      if (fa != null) push(fmtPlain(fa) + ' false accepts');
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'rain-silence-hallucination-negative') {
+      const dropped = num(m.hallucinations_dropped);
+      if (dropped != null) push(fmtPlain(dropped) + ' hallucinations dropped');
+      let kept = num(m.cues_out);
+      if (kept == null && dropped != null) {
+        const inCues = num(m.cues_in);
+        if (inCues != null) kept = inCues - dropped;
+      }
+      if (kept != null) push(fmtPlain(kept) + (Math.round(kept) === 1 ? ' speech cue kept' : ' speech cues kept'));
+      const snap = num(m.onset_snap_ms);
+      if (snap != null) {
+        let err = num(m.alignment_error_s);
+        if (err == null) {
+          const a = num(m.snapped_start_s), b = num(m.expected_onset_s);
+          if (a != null && b != null) err = Math.abs(a - b);
+        }
+        push(fmtPlain(snap) + ' ms onset snap' + (err != null ? ' (' + fmtErr(err) + ' s err)' : ''));
+      }
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'pal-ntsc-drift-sync') {
+      const scale = num(m.drift_scale);
+      if (scale != null) push('α = ' + fmtScale(scale));
+      const offset = num(m.offset_s);
+      if (offset != null) push((offset >= 0 ? '+' : '−') + Math.abs(offset).toFixed(2) + ' s');
+      const pairs = num(m.pairs_matched);
+      if (pairs != null) {
+        const unique = num(m.unique_cues_matched != null ? m.unique_cues_matched : (m.cues_out != null ? m.cues_out : pairs));
+        const detail = [];
+        const windows = num(m.windows_matched);
+        if (windows != null) detail.push(fmtPlain(windows) + (Math.round(windows) === 1 ? ' window' : ' windows'));
+        const dist = num(m.duplicate_distractors);
+        if (dist != null && dist > 0) detail.push(fmtPlain(dist) + (Math.round(dist) === 1 ? ' distractor ignored' : ' distractors ignored'));
+        push(fmtPlain(pairs) + '/' + fmtPlain(unique != null ? unique : pairs) + ' 1-to-1' + (detail.length ? ' (' + detail.join(', ') + ')' : ''));
+      }
+      const err = num(m.alignment_error_s);
+      if (err != null) push(fmtErr(err) + ' s err');
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'en-retrieval-miss-asr') {
+      const asrLatency = num(m.asr_latency_ms != null ? m.asr_latency_ms : m.latency_ms);
+      const clip = num(m.clip_seconds != null ? m.clip_seconds : cfg.clip_seconds);
+      const measured = [];
+      if (clip != null) measured.push(fmtPlain(clip) + ' s local English TTS clip');
+      if (asrLatency != null) measured.push(withCommas(asrLatency, 1) + ' ms local Whisper');
+      const rtf = num(m.asr_rtf);
+      if (rtf != null) measured.push('RTF ' + rtf.toFixed(2) + '×');
+      const usd = num(m.estimated_cost_usd);
+      if (usd != null) measured.push(Math.abs(usd) < 0.005 ? '$0.00 local compute' : '$' + usd.toFixed(2) + ' local compute');
+      if (measured.length) push('Measured: ' + measured.join(' · '));
+      if (m.cloud_402_simulated === true || /402/.test(String(m.cloud_402_error || ''))) {
+        push('Cloud 402 failover: simulated, 0 network (simulated 402)');
+      }
+      if (parts.length) return parts.join(' · ');
+    }
+
+    // Generic fallback for future fixtures — never return an empty string when measurements exist.
+    if (latency != null) push(withCommas(latency, 2) + ' ms');
+    const cues = num(m.cues_out != null ? m.cues_out : m.cues_in);
+    if (cues != null) push(fmtPlain(cues) + ' cues');
+    if (m.gate_reason) push(String(m.gate_reason));
+    const err = num(m.alignment_error_s);
+    if (err != null) push(fmtErr(err) + ' s err');
+    const scale = num(m.drift_scale);
+    if (scale != null && Math.abs(scale - 1) > 1e-9) push('α = ' + fmtScale(scale));
+    const pairs = num(m.pairs_matched);
+    if (pairs != null) push(fmtPlain(pairs) + ' matched');
+    const dropped = num(m.hallucinations_dropped);
+    if (dropped != null) push(fmtPlain(dropped) + ' dropped');
+    const asrLatency = num(m.asr_latency_ms);
+    if (asrLatency != null) push(withCommas(asrLatency, 1) + ' ms local Whisper');
+    if (parts.length) return parts.join(' · ');
+    for (const [k, v] of Object.entries(m)) {
+      if (k === 'estimated_cost_usd') continue;
+      if (typeof v === 'string' && v.trim()) push(k.replace(/_/g, ' ') + ': ' + v.trim());
+      else if (typeof v === 'number' && Number.isFinite(v)) push(k.replace(/_/g, ' ') + ': ' + fmtPlain(v));
+    }
+    return parts.join(' · ');
+  }
+  function hydrate(data) {
+    if (!data || typeof data !== 'object') return;
+    const hardware = data.hardware || findDeep(data, ['hardware', 'machine', 'host', 'environment'], 0);
+    const hwText = formatHardware(hardware);
+    if (hwText) setText('bench-hardware', hwText);
+
+    const rtfText = formatRtf(data);
+    if (rtfText) setText('bench-rtf', rtfText);
+
+    const gzipText = formatGzip(data);
+    if (gzipText) setText('bench-gzip', gzipText);
+
+    const ts = data.generated_at != null ? data.generated_at : findDeep(data, ['generated_at', 'timestamp', 'measured_at', 'created_at', 'date'], 0);
+    const tsText = text(ts);
+    if (tsText) setText('bench-timestamp', tsText);
+
+    const rows = getFixtures(data);
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const id = row.fixture || row.id || row.name;
+      if (!id) continue;
+      const tr = document.querySelector('tr[data-fixture="' + String(id).replace(/"/g, '') + '"]');
+      if (!tr) continue;
+      const expected = formatExpected(row);
+      if (expected) {
+        const cell = tr.querySelector('[data-label="Expected"] strong') || tr.querySelector('[data-label="Expected"]');
+        if (cell) cell.textContent = expected;
+      }
+      const observed = formatObserved(row);
+      if (observed) {
+        const cell = tr.querySelector('[data-label="Observed"] strong') || tr.querySelector('[data-label="Observed"]');
+        if (cell) cell.textContent = observed;
+      }
+      const measurement = formatMeasurement(row);
+      if (measurement) {
+        const cell = tr.querySelector('[data-label="Key Measurement"]');
+        if (cell) cell.textContent = measurement;
+      }
+      const cost = formatCost(row);
+      if (cost) {
+        const cell = tr.querySelector('[data-label="Cost"]');
+        if (cell) cell.textContent = cost;
+      }
+    }
+  }
+
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    fetch('./data/benchmark-results.json', { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(hydrate)
+      .catch(() => { /* static fallback stays in place */ });
+  }
+})();
+</script>
+</body>
+</html>
