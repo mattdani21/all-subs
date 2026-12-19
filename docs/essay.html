@@ -607,7 +607,7 @@
       <p class="eyebrow">01 · The expensive default</p>
       <h2 class="sec-title" id="mistake-title">The 116-Minute Mistake Everyone Makes First</h2>
       <div class="prose">
-        <p>The project started with a 116-minute Chinese film, <em>Shadow</em> (2018), on bilibili.tv with no usable subtitle track. The obvious move — the one most AI subtitle tools make — is to send two hours of audio to Whisper, then send the transcript to an LLM. On an Apple Silicon laptop that takes roughly 15 minutes and burns tokens on speech that may already have a human-authored translation somewhere.</p>
+        <p>The project started with a 116-minute Chinese film, <em>Shadow</em> (2018), on bilibili.tv with no usable subtitle track. The obvious move — the one most AI subtitle tools make — is to send two hours of audio to Whisper, then send the transcript to an LLM. On the M3 / 8 GB Mac where that original film run was timed, it takes roughly 15 minutes and burns tokens on speech that may already have a human-authored translation somewhere.</p>
         <p>So the first rule of All Subs is the opposite: <strong>try not to generate anything</strong>. The policy router checks YouTube captions, site-native tracks, then public subtitle libraries (Wikidata → IMDb → Wyzie) against the film's runtime before a model is even considered. A matching human track comes back in <strong>2–8 seconds for $0</strong> (about 0.01 s once the panel prefetches it). That is not an optimization; it is a different default.</p>
         <p>Then the first wrong track landed on screen. The library lookup matched a 138-minute heist film's subtitles to the 116-minute feature. The last line landed <strong>22 minutes after the credits</strong>. Retrieval-first is only impressive if the router also knows when <em>not</em> to trust what it found.</p>
       </div>
@@ -791,15 +791,15 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
       <p class="sec-lede">A deterministic harness runs five rights-cleared fixtures across languages, timing drift, incorrect candidates, and retrieval failure, recording fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance, fallback cost, and failures. For retrieval-capable cases it also records the counterfactual: $0 and seconds of retrieval against 11–17 minutes of local Whisper. Reproduce it on your own Mac with <a href="https://github.com/mattdani21/all-subs/blob/main/test/benchmark.py" target="_blank" rel="noopener"><code>test/benchmark.py</code></a>.</p>
 
       <div class="bench-meta wide" aria-label="Benchmark environment and hydration status">
-        <div class="bench-meta-item"><span>Hardware</span><strong id="bench-hardware" data-bench="hardware">Apple M3 · 8 GB RAM · macOS (static fallback)</strong></div>
-        <div class="bench-meta-item"><span>Whisper RTF</span><strong id="bench-rtf" data-bench="rtf">measured per fixture · hydrate from JSON</strong></div>
-        <div class="bench-meta-item"><span>Gzip cue stream</span><strong id="bench-gzip" data-bench="gzip">121 KB → 10.6 KB · −91% (static fallback)</strong></div>
-        <div class="bench-meta-item"><span>Measured</span><strong id="bench-timestamp" data-bench="timestamp">static fallback · hydrated when served</strong></div>
+        <div class="bench-meta-item"><span>Hardware</span><strong id="bench-hardware" data-bench="hardware">Apple Silicon arm64 (10 cores) · 24 GB RAM · Darwin 25.6.0</strong></div>
+        <div class="bench-meta-item"><span>Whisper RTF</span><strong id="bench-rtf" data-bench="rtf">0.14× realtime (1,702.6 ms / 12 s clip)</strong></div>
+        <div class="bench-meta-item"><span>Gzip cue stream</span><strong id="bench-gzip" data-bench="gzip">10.2 KB → 2.1 KB (−78.9% gzip)</strong></div>
+        <div class="bench-meta-item"><span>Measured</span><strong id="bench-timestamp" data-bench="timestamp">2026-12-19T13:58:58Z</strong></div>
       </div>
 
       <div class="table-wrap wide" tabindex="0" role="region" aria-labelledby="bench-caption">
         <table>
-          <caption id="bench-caption">5-fixture benchmark — expected vs observed decisions and key measurements</caption>
+          <caption id="bench-caption">5-fixture benchmark — expected vs observed decisions and key measurements · Apple Silicon arm64 / 10-core / 24 GB RAM</caption>
           <thead>
             <tr>
               <th scope="col">Fixture</th>
@@ -816,7 +816,7 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
               <td data-label="Gate / Category">Gate 1 · Coverage / retrieval</td>
               <td data-label="Expected"><strong>Retrieve · accept</strong></td>
               <td data-label="Observed" class="observed-ok"><strong>Accepted</strong></td>
-              <td data-label="Key Measurement">Coverage 94.2% · human ZH track · 2.4 s retrieval</td>
+              <td data-label="Key Measurement">0.73 ms local gate · 80 cues · 10.2 KB → 2.1 KB (−78.9% gzip)</td>
               <td data-label="Cost">$0.00</td>
             </tr>
             <tr data-fixture="wrong-cut-overrun-negative">
@@ -824,37 +824,37 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
               <td data-label="Gate / Category">Gate 1 · Coverage / negative fixture</td>
               <td data-label="Expected"><strong>Reject</strong></td>
               <td data-label="Observed" class="observed-bad"><strong>Rejected at gate</strong></td>
-              <td data-label="Key Measurement">119% coverage · 138 min track ÷ 116 min film · +22 min overrun</td>
+              <td data-label="Key Measurement">119% runtime (+22 min past credits) · 2 ads stripped · 0 false accepts</td>
               <td data-label="Cost">$0.00 · no cues shown</td>
             </tr>
             <tr data-fixture="rain-silence-hallucination-negative">
               <th scope="row">rain-silence-hallucination-negative</th>
               <td data-label="Gate / Category">Gate 2 · Silence &amp; speech-rate / negative fixture</td>
               <td data-label="Expected"><strong>Drop hallucination</strong></td>
-              <td data-label="Observed" class="observed-bad"><strong>Dropped before overlay</strong></td>
-              <td data-label="Key Measurement">0.6 chars/s · 78% silent · ≥96% silent chunks skipped</td>
-              <td data-label="Cost">Local compute · $0 API</td>
+              <td data-label="Observed" class="observed-bad"><strong>4 dropped · 2 kept</strong></td>
+              <td data-label="Key Measurement">4 hallucinations dropped · 2 speech cues kept · 350 ms onset snap (0.0 s err)</td>
+              <td data-label="Cost">$0.00 · local</td>
             </tr>
             <tr data-fixture="pal-ntsc-drift-sync">
               <th scope="row">pal-ntsc-drift-sync</th>
               <td data-label="Gate / Category">Gate 4 · Sync &amp; drift</td>
               <td data-label="Expected"><strong>Fit drift · apply</strong></td>
               <td data-label="Observed" class="observed-ok"><strong>Corrected · undoable</strong></td>
-              <td data-label="Key Measurement">α = 1.0427 · MAD 0.14 s · 11 lines · ≥2 windows</td>
-              <td data-label="Cost">$0.00 · local audio probe</td>
+              <td data-label="Key Measurement">α = 1.0427 · +1.80 s · 15/15 1-to-1 (3 windows, 3 distractors ignored) · 0.0 s err</td>
+              <td data-label="Cost">$0.00 · local</td>
             </tr>
             <tr data-fixture="ja-en-retrieval-miss-asr">
               <th scope="row">ja-en-retrieval-miss-asr</th>
               <td data-label="Gate / Category">Retrieval miss → explicit AI fallback</td>
               <td data-label="Expected"><strong>Fallback to local ASR</strong></td>
               <td data-label="Observed" class="observed-bad"><strong>Fallback completed</strong></td>
-              <td data-label="Key Measurement">No usable JA→EN track · local Whisper pass · RTF hydrated from JSON</td>
-              <td data-label="Cost">~$0.02–0.04 · 11–17 min local</td>
+              <td data-label="Key Measurement">1,702.6 ms local Whisper on 12 s clip · RTF 0.14× · Cloud 402 failover</td>
+              <td data-label="Cost">$0.00 local Whisper</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p class="table-note wide">Static fallback rows are embedded above so the table works with JavaScript off. When served over HTTP(S), a small progressive script fetches <code>./data/benchmark-results.json</code> (sanitized results only — no credentials, no media) and hydrates exact hardware, measured Whisper RTF, gzip byte savings, timestamp, and per-fixture observed fields. If the JSON is absent, the fallback stays in place without error.</p>
+      <p class="table-note wide">Static fallback rows above mirror the measured five-fixture run on Apple Silicon arm64 / 10-core / 24 GB RAM; the original <em>Shadow</em> 116-minute film route timings were measured on an M3 / 8 GB machine. The table works with JavaScript off. When served over HTTP(S), a small progressive script fetches <code>./data/benchmark-results.json</code> (sanitized results only — no credentials, no media) and hydrates exact hardware, measured Whisper RTF, gzip byte savings, timestamp, and per-fixture observed decision, measurement and cost fields. If a JSON field is absent, the embedded fallback cell stays in place — cells are never overwritten with blank text.</p>
 
       <div class="bench-tabs wide">
         <div class="tablist" role="tablist" aria-label="Benchmark evidence" focusgroup="tablist nomemory">
@@ -892,16 +892,15 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
 
         <div role="tabpanel" aria-labelledby="btab-json" hidden="until-found">
           <div class="panel-inner">
-            <p>The page reads only sanitized output from <code>./data/benchmark-results.json</code>. Expected top-level fields include hardware/machine details, Whisper RTF, gzip byte counts, a generated timestamp, and a fixtures list keyed by fixture id. Missing or partial fields leave the embedded static fallback untouched.</p>
+            <p>The page reads only sanitized output from <code>./data/benchmark-results.json</code>. Expected fields: <code>generated_at</code>, <code>hardware</code> (<code>os</code>, <code>arch</code>, <code>cpu_count</code>, <code>ram_gb</code>), <code>summary.asr_rtf</code>, and a <code>fixtures</code> list keyed by fixture id with <code>expected_outcome</code>, <code>observed_decision</code>, and a <code>measurements</code> object. Missing or partial fields leave the embedded static fallback untouched — blank values never replace a populated cell.</p>
             <pre class="codeblock" aria-label="Example sanitized benchmark JSON shape"><code>{
-  "generated_at": "2026-…",
-  "hardware": { "chip": "Apple M3", "ram_gb": 8, "os": "macOS" },
-  "whisper_rtf": 0.42,
-  "gzip": { "raw_bytes": 123904, "gzipped_bytes": 10854, "saved_pct": 91 },
+  "generated_at": "2026-12-19T13:58:58Z",
+  "hardware": { "os": "Darwin 25.6.0", "arch": "arm64", "cpu_count": 10, "ram_gb": 24.0 },
+  "summary": { "total_fixtures": 5, "passed": 5, "asr_rtf": 0.1419 },
   "fixtures": [
     { "fixture": "wrong-cut-overrun-negative",
-      "expected": "reject", "observed": "rejected",
-      "measurement": "119% coverage", "cost": "$0.00" }
+      "expected_outcome": "REJECT", "observed_decision": "REJECT",
+      "measurements": { "estimated_cost_usd": 0.0, "false_accepts": 0, "ads_removed": 2 } }
   ]
 }</code></pre>
           </div>
@@ -916,7 +915,7 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
           <li><strong>Check sync is conservative by design.</strong> It refuses to shift when fewer than 8 lines match, fewer than 2 windows match on feature-length films, or MAD exceeds 1.2 s. Cross-language tracks produce few matches and are reported rather than shifted.</li>
           <li><strong>ASR hallucinations are reduced, not eliminated.</strong> Silence skip, CPS and weak-repeat gates catch the observed rain/score failures, but unusual music, very quiet dialogue, or repeated sung lines can still slip through — or be over-filtered.</li>
           <li><strong>Cloud failover is not free or instant.</strong> Chunks sent before a 402 may already be billed, and the local Whisper fallback still takes local time. The session is preserved; the compute is not conjured away.</li>
-          <li><strong>Measurement scope.</strong> Five fixtures on one Apple Silicon M3 / 8 GB Mac, with the tested engine and model configuration — a reproducible regression harness, not a universal leaderboard. No DRM (Netflix/Prime/Disney+), macOS-first, unsigned engine, and browser gate traces are simulations rather than live engine runs.</li>
+          <li><strong>Measurement scope.</strong> The reproduced five-fixture benchmark ran on an Apple Silicon arm64 (10-core, 24 GB RAM) Mac, while the original 116-minute <em>Shadow</em> film route timings were measured on an M3 / 8 GB machine — these are reproducible regression measurements, not a universal leaderboard. No DRM (Netflix/Prime/Disney+), macOS-first, unsigned engine, and browser gate traces are simulations rather than live engine runs.</li>
         </ul>
       </aside>
     </div>
@@ -1233,18 +1232,48 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
 (() => {
   'use strict';
   const setText = (id, value) => {
-    if (value == null || value === '') return;
+    if (value == null) return;
+    const str = String(value).trim();
+    if (!str) return;
     const el = document.getElementById(id);
-    if (el) el.textContent = String(value);
+    if (el) el.textContent = str;
+  };
+  const num = (value) => {
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  const fmtPlain = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    if (Math.abs(v - Math.round(v)) < 1e-9) return String(Math.round(v));
+    return String(Math.round(v * 10000) / 10000);
+  };
+  const fmtPct = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    return Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+  };
+  const withCommas = (n, digits) => {
+    const fixed = Number(n).toFixed(digits == null ? 0 : digits);
+    const parts = fixed.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+  };
+  const kb = (bytes) => (Number(bytes) / 1000).toFixed(1) + ' KB';
+  const fmtScale = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    return String(Number(v.toFixed(5)));
   };
   const text = (value) => {
     if (value == null) return '';
-    if (typeof value === 'string' || typeof value === 'number') return String(value);
+    if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
     if (Array.isArray(value)) return value.map(text).filter(Boolean).join(' · ');
     if (typeof value === 'object') {
-      return text(value.chip || value.cpu || value.model || value.name || value.label) +
-        (value.ram_gb ? ' · ' + value.ram_gb + ' GB RAM' : value.memory ? ' · ' + text(value.memory) : '') +
-        (value.os ? ' · ' + text(value.os) : '');
+      return [value.chip || value.cpu || value.model || value.name || value.label,
+              value.ram_gb != null ? fmtPlain(value.ram_gb) + ' GB RAM' : '',
+              value.os || ''].map((x) => (x == null ? '' : String(x).trim())).filter(Boolean).join(' · ');
     }
     return '';
   };
@@ -1261,68 +1290,295 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
     }
     return undefined;
   }
-  function fmtGzip(data) {
-    const g = findDeep(data, ['gzip', 'gzip_stats', 'gzip_savings', 'gzip_bytes', 'bytes'], 0);
-    if (typeof g === 'string' && g.trim()) return g.trim();
-    if (g && typeof g === 'object') {
-      const raw = g.raw_bytes || g.raw || g.before_bytes || g.before;
-      const zipped = g.gzipped_bytes || g.gzip_bytes || g.after_bytes || g.after || g.gz;
-      const saved = g.saved_pct != null ? g.saved_pct : g.reduction_pct != null ? g.reduction_pct : g.saved;
-      if (raw && zipped) {
-        const kb = (n) => (Number(n) / 1024).toFixed(1) + ' KB';
-        return kb(raw) + ' → ' + kb(zipped) + (saved != null ? ' · −' + saved + '%' : '');
+  function getFixtures(data) {
+    if (!data || typeof data !== 'object') return [];
+    if (Array.isArray(data.fixtures)) return data.fixtures;
+    if (Array.isArray(data.results)) return data.results;
+    if (Array.isArray(data.rows)) return data.rows;
+    return [];
+  }
+  function fixtureById(data, id) {
+    return getFixtures(data).find((row) => row && (row.fixture || row.id || row.name) === id) || null;
+  }
+  function formatHardware(hw) {
+    if (!hw) return '';
+    if (typeof hw === 'string') return hw.trim();
+    if (typeof hw !== 'object') return String(hw);
+    const parts = [];
+    const arch = hw.arch || hw.chip || hw.cpu || hw.model || hw.name;
+    const cores = num(hw.cpu_count != null ? hw.cpu_count : (hw.cores != null ? hw.cores : hw.cpu_cores));
+    if (arch) {
+      let chip = String(arch).trim();
+      if (cores != null) chip += ' (' + fmtPlain(cores) + (Math.round(cores) === 1 ? ' core' : ' cores') + ')';
+      parts.push(chip);
+    } else if (cores != null) {
+      parts.push(fmtPlain(cores) + (Math.round(cores) === 1 ? ' core' : ' cores'));
+    }
+    const ram = num(hw.ram_gb != null ? hw.ram_gb : (hw.memory_gb != null ? hw.memory_gb : null));
+    if (ram != null) parts.push(fmtPlain(ram) + ' GB RAM');
+    else if (hw.memory) parts.push(String(hw.memory).trim());
+    if (hw.os) parts.push(String(hw.os).trim());
+    return parts.filter(Boolean).join(' · ');
+  }
+  function formatRtf(data) {
+    const summary = data && data.summary && typeof data.summary === 'object' ? data.summary : {};
+    let fx = fixtureById(data, 'ja-en-retrieval-miss-asr');
+    if (!fx) {
+      fx = getFixtures(data).find((row) => row && row.measurements && typeof row.measurements === 'object' && row.measurements.asr_rtf != null) || null;
+    }
+    const m = fx && fx.measurements && typeof fx.measurements === 'object' ? fx.measurements : {};
+    let rtf = num(summary.asr_rtf);
+    if (rtf == null) rtf = num(m.asr_rtf);
+    if (rtf == null) rtf = num(findDeep(data, ['whisper_rtf', 'rtf', 'whisper_speed', 'speed_ratio'], 0));
+    if (rtf == null) return '';
+    let latency = num(m.asr_latency_ms != null ? m.asr_latency_ms : m.latency_ms);
+    const clip = num(m.clip_seconds != null ? m.clip_seconds : (fx && fx.configuration ? fx.configuration.clip_seconds : null));
+    if (latency == null && clip != null) latency = rtf * clip * 1000;
+    let out = rtf.toFixed(2) + '× realtime';
+    if (latency != null) {
+      out += ' (' + withCommas(latency, 1) + ' ms';
+      if (clip != null) out += ' / ' + fmtPlain(clip) + ' s clip';
+      out += ')';
+    } else {
+      out += ' (local Whisper)';
+    }
+    return out;
+  }
+  function formatGzip(data) {
+    let fx = fixtureById(data, 'zh-en-clean-retrieve');
+    if (!fx) {
+      fx = getFixtures(data).find((row) => row && row.measurements && typeof row.measurements === 'object' && row.measurements.raw_bytes != null && (row.measurements.gzip_bytes != null || row.measurements.gzipped_bytes != null)) || null;
+    }
+    const m = fx && fx.measurements && typeof fx.measurements === 'object' ? fx.measurements : {};
+    let raw = num(m.raw_bytes);
+    let zipped = num(m.gzip_bytes != null ? m.gzip_bytes : m.gzipped_bytes);
+    let saved = num(m.gzip_reduction_pct != null ? m.gzip_reduction_pct : (m.saved_pct != null ? m.saved_pct : m.reduction_pct));
+    if (raw == null || zipped == null) {
+      const g = data && typeof data === 'object' ? (data.gzip || data.gzip_stats || data.gzip_savings) : null;
+      if (typeof g === 'string' && g.trim()) return g.trim();
+      if (g && typeof g === 'object') {
+        raw = num(g.raw_bytes != null ? g.raw_bytes : g.raw);
+        zipped = num(g.gzipped_bytes != null ? g.gzipped_bytes : (g.gzip_bytes != null ? g.gzip_bytes : g.after_bytes));
+        saved = num(g.saved_pct != null ? g.saved_pct : (g.gzip_reduction_pct != null ? g.gzip_reduction_pct : g.reduction_pct));
       }
     }
-    const raw = findDeep(data, ['raw_bytes', 'cue_stream_bytes'], 0);
-    const zipped = findDeep(data, ['gzipped_bytes', 'gzip_bytes'], 0);
-    const saved = findDeep(data, ['gzip_saved_pct', 'gzip_reduction_pct', 'saved_pct'], 0);
-    if (raw && zipped) {
-      const kb = (n) => (Number(n) / 1024).toFixed(1) + ' KB';
-      return kb(raw) + ' → ' + kb(zipped) + (saved != null ? ' · −' + saved + '%' : '');
+    if (raw == null) raw = num(findDeep(data, ['raw_bytes', 'cue_stream_bytes'], 0));
+    if (zipped == null) zipped = num(findDeep(data, ['gzipped_bytes', 'gzip_bytes'], 0));
+    if (saved == null) saved = num(findDeep(data, ['gzip_saved_pct', 'gzip_reduction_pct', 'saved_pct'], 0));
+    if (raw == null || zipped == null) return '';
+    return kb(raw) + ' → ' + kb(zipped) + (saved != null ? ' (−' + fmtPct(saved) + '% gzip)' : '');
+  }
+  function formatExpected(row) {
+    const raw = row && (row.expected_outcome || row.expected);
+    if (raw == null) return '';
+    if (typeof raw !== 'string') return text(raw);
+    switch (raw.trim().toUpperCase()) {
+      case 'ACCEPT': return 'Retrieve · accept';
+      case 'REJECT': return 'Reject';
+      case 'REJECT_HALLUCINATIONS': return 'Drop hallucination';
+      case 'ALIGN_DRIFT': return 'Fit drift · apply';
+      case 'FALLBACK_ASR': return 'Fallback to local ASR';
+      default: return raw.trim();
     }
-    return '';
+  }
+  function formatObserved(row) {
+    const raw = row && (row.observed_decision || row.observed || row.decision);
+    if (raw == null) return '';
+    if (typeof raw !== 'string') return text(raw);
+    const key = raw.trim().toUpperCase();
+    const m = row && row.measurements && typeof row.measurements === 'object' ? row.measurements : {};
+    switch (key) {
+      case 'ACCEPT': return 'Accepted';
+      case 'REJECT': return 'Rejected at gate';
+      case 'REJECT_HALLUCINATIONS': {
+        const dropped = num(m.hallucinations_dropped);
+        let kept = num(m.cues_out);
+        if (kept == null && dropped != null) {
+          const inCues = num(m.cues_in);
+          if (inCues != null) kept = inCues - dropped;
+        }
+        if (dropped != null && kept != null) return fmtPlain(dropped) + ' dropped · ' + fmtPlain(kept) + ' kept';
+        if (dropped != null) return fmtPlain(dropped) + ' dropped';
+        return 'Hallucinations dropped';
+      }
+      case 'ALIGN_DRIFT': return 'Corrected · undoable';
+      case 'ALIGN_ABSTAIN': return 'No change · abstained';
+      case 'FALLBACK_ASR': return 'Fallback completed';
+      case 'ASR_FAILED': return 'ASR failed';
+      default: {
+        const cleaned = raw.trim().replace(/_/g, ' ').toLowerCase();
+        return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
+      }
+    }
+  }
+  function formatCost(row) {
+    if (!row || typeof row !== 'object') return '';
+    const m = row.measurements && typeof row.measurements === 'object' ? row.measurements : {};
+    const direct = row.cost != null ? row.cost : row.fallback_cost;
+    if (direct != null) {
+      const t = typeof direct === 'string' ? direct.trim() : text(direct).trim();
+      if (t) return t;
+    }
+    if (typeof m.estimated_cost_usd === 'string' && m.estimated_cost_usd.trim()) return m.estimated_cost_usd.trim();
+    const usd = num(m.estimated_cost_usd);
+    if (usd == null) return '';
+    if (Math.abs(usd) < 0.005) return '$0.00';
+    return '$' + usd.toFixed(2);
+  }
+  function formatMeasurement(row) {
+    if (!row || typeof row !== 'object') return '';
+    const m = row.measurements;
+    if (typeof m === 'string') return m.trim();
+    if (!m || typeof m !== 'object') {
+      const flat = row.measurement || row.key_measurement;
+      return typeof flat === 'string' ? flat.trim() : '';
+    }
+    const cfg = row.configuration && typeof row.configuration === 'object' ? row.configuration : {};
+    const id = row.fixture || row.id || row.name || '';
+    const parts = [];
+    const push = (s) => { if (s != null && String(s).trim() !== '') parts.push(String(s).trim()); };
+    const latency = num(m.latency_ms);
+
+    if (id === 'zh-en-clean-retrieve') {
+      if (latency != null) push(withCommas(latency, 2) + ' ms local gate');
+      const cues = num(m.cues_out != null ? m.cues_out : m.cues_in);
+      if (cues != null) push(fmtPlain(cues) + ' cues');
+      const raw = num(m.raw_bytes);
+      const zipped = num(m.gzip_bytes != null ? m.gzip_bytes : m.gzipped_bytes);
+      const saved = num(m.gzip_reduction_pct != null ? m.gzip_reduction_pct : m.saved_pct);
+      if (raw != null && zipped != null) {
+        push(kb(raw) + ' → ' + kb(zipped) + (saved != null ? ' (−' + fmtPct(saved) + '% gzip)' : ''));
+      }
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'wrong-cut-overrun-negative') {
+      const ratio = num(m.runtime_ratio_pct != null ? m.runtime_ratio_pct : cfg.runtime_ratio_pct);
+      const reason = m.gate_reason || cfg.gate_reason || '';
+      let overMin = null;
+      const mm = String(reason).match(/(\d+(?:\.\d+)?)\s*min/);
+      if (mm) overMin = mm[1];
+      if (ratio != null) push(fmtPlain(ratio) + '% runtime' + (overMin != null ? ' (+' + overMin + ' min past credits)' : ''));
+      else if (reason) push(reason);
+      const ads = num(m.ads_removed != null ? m.ads_removed : (m.injected_ad_count != null ? m.injected_ad_count : cfg.ad_lines_injected));
+      if (ads != null) push(fmtPlain(ads) + ' ads stripped');
+      const fa = num(m.false_accepts);
+      if (fa != null) push(fmtPlain(fa) + ' false accepts');
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'rain-silence-hallucination-negative') {
+      const dropped = num(m.hallucinations_dropped);
+      if (dropped != null) push(fmtPlain(dropped) + ' hallucinations dropped');
+      let kept = num(m.cues_out);
+      if (kept == null && dropped != null) {
+        const inCues = num(m.cues_in);
+        if (inCues != null) kept = inCues - dropped;
+      }
+      if (kept != null) push(fmtPlain(kept) + (Math.round(kept) === 1 ? ' speech cue kept' : ' speech cues kept'));
+      const snap = num(m.onset_snap_ms);
+      if (snap != null) {
+        let err = num(m.alignment_error_s);
+        if (err == null) {
+          const a = num(m.snapped_start_s), b = num(m.expected_onset_s);
+          if (a != null && b != null) err = Math.abs(a - b);
+        }
+        push(fmtPlain(snap) + ' ms onset snap' + (err != null ? ' (' + err.toFixed(1) + ' s err)' : ''));
+      }
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'pal-ntsc-drift-sync') {
+      const scale = num(m.drift_scale);
+      if (scale != null) push('α = ' + fmtScale(scale));
+      const offset = num(m.offset_s);
+      if (offset != null) push((offset >= 0 ? '+' : '−') + Math.abs(offset).toFixed(2) + ' s');
+      const pairs = num(m.pairs_matched);
+      if (pairs != null) {
+        const unique = num(m.unique_cues_matched != null ? m.unique_cues_matched : (m.cues_out != null ? m.cues_out : pairs));
+        const detail = [];
+        const windows = num(m.windows_matched);
+        if (windows != null) detail.push(fmtPlain(windows) + (Math.round(windows) === 1 ? ' window' : ' windows'));
+        const dist = num(m.duplicate_distractors);
+        if (dist != null && dist > 0) detail.push(fmtPlain(dist) + (Math.round(dist) === 1 ? ' distractor ignored' : ' distractors ignored'));
+        push(fmtPlain(pairs) + '/' + fmtPlain(unique != null ? unique : pairs) + ' 1-to-1' + (detail.length ? ' (' + detail.join(', ') + ')' : ''));
+      }
+      let err = num(m.alignment_error_s);
+      if (err == null) err = num(m.aligned_vs_injected_max_error_s);
+      if (err == null) err = num(m.offset_error_s);
+      if (err != null) push(err.toFixed(1) + ' s err');
+      if (parts.length) return parts.join(' · ');
+    } else if (id === 'ja-en-retrieval-miss-asr') {
+      const asrLatency = num(m.asr_latency_ms != null ? m.asr_latency_ms : m.latency_ms);
+      const clip = num(m.clip_seconds != null ? m.clip_seconds : cfg.clip_seconds);
+      if (asrLatency != null) {
+        push(withCommas(asrLatency, 1) + ' ms local Whisper' + (clip != null ? ' (' + fmtPlain(clip) + ' s clip)' : ''));
+      }
+      const rtf = num(m.asr_rtf);
+      if (rtf != null) push('RTF ' + rtf.toFixed(2) + '×');
+      if (m.cloud_402_simulated === true || /402/.test(String(m.cloud_402_error || ''))) push('Cloud 402 failover');
+      if (parts.length) return parts.join(' · ');
+    }
+
+    // Generic fallback for future fixtures — never return an empty string when measurements exist.
+    if (latency != null) push(withCommas(latency, 2) + ' ms');
+    const cues = num(m.cues_out != null ? m.cues_out : m.cues_in);
+    if (cues != null) push(fmtPlain(cues) + ' cues');
+    if (m.gate_reason) push(String(m.gate_reason));
+    const err = num(m.alignment_error_s);
+    if (err != null) push(err.toFixed(1) + ' s err');
+    const scale = num(m.drift_scale);
+    if (scale != null && Math.abs(scale - 1) > 1e-9) push('α = ' + fmtScale(scale));
+    const pairs = num(m.pairs_matched);
+    if (pairs != null) push(fmtPlain(pairs) + ' matched');
+    const dropped = num(m.hallucinations_dropped);
+    if (dropped != null) push(fmtPlain(dropped) + ' dropped');
+    const asrLatency = num(m.asr_latency_ms);
+    if (asrLatency != null) push(withCommas(asrLatency, 1) + ' ms local Whisper');
+    if (parts.length) return parts.join(' · ');
+    for (const [k, v] of Object.entries(m)) {
+      if (k === 'estimated_cost_usd') continue;
+      if (typeof v === 'string' && v.trim()) push(k.replace(/_/g, ' ') + ': ' + v.trim());
+      else if (typeof v === 'number' && Number.isFinite(v)) push(k.replace(/_/g, ' ') + ': ' + fmtPlain(v));
+    }
+    return parts.join(' · ');
   }
   function hydrate(data) {
     if (!data || typeof data !== 'object') return;
-    const hardware = findDeep(data, ['hardware', 'machine', 'host', 'environment'], 0);
-    const hwText = text(hardware);
+    const hardware = data.hardware || findDeep(data, ['hardware', 'machine', 'host', 'environment'], 0);
+    const hwText = formatHardware(hardware);
     if (hwText) setText('bench-hardware', hwText);
 
-    const rtf = findDeep(data, ['whisper_rtf', 'rtf', 'whisper_speed', 'speed_ratio'], 0);
-    if (rtf != null) {
-      const n = Number(rtf);
-      setText('bench-rtf', Number.isFinite(n) ? (n.toFixed(2) + '× realtime (Whisper)') : String(rtf));
-    }
+    const rtfText = formatRtf(data);
+    if (rtfText) setText('bench-rtf', rtfText);
 
-    const gzip = fmtGzip(data);
-    if (gzip) setText('bench-gzip', gzip);
+    const gzipText = formatGzip(data);
+    if (gzipText) setText('bench-gzip', gzipText);
 
-    const ts = findDeep(data, ['generated_at', 'timestamp', 'measured_at', 'created_at', 'date'], 0);
-    if (ts) setText('bench-timestamp', text(ts));
+    const ts = data.generated_at != null ? data.generated_at : findDeep(data, ['generated_at', 'timestamp', 'measured_at', 'created_at', 'date'], 0);
+    const tsText = text(ts);
+    if (tsText) setText('bench-timestamp', tsText);
 
-    let rows = [];
-    if (Array.isArray(data.fixtures)) rows = data.fixtures;
-    else if (Array.isArray(data.results)) rows = data.results;
-    else if (Array.isArray(data.rows)) rows = data.rows;
+    const rows = getFixtures(data);
     for (const row of rows) {
       if (!row || typeof row !== 'object') continue;
       const id = row.fixture || row.id || row.name;
-      const tr = id ? document.querySelector('tr[data-fixture="' + String(id).replace(/"/g, '') + '"]') : null;
+      if (!id) continue;
+      const tr = document.querySelector('tr[data-fixture="' + String(id).replace(/"/g, '') + '"]');
       if (!tr) continue;
-      const decision = row.observed || row.observed_decision || row.decision;
-      const measurement = row.measurement || row.key_measurement || row.measurements;
-      const cost = row.cost || row.fallback_cost;
-      if (decision != null) {
+      const expected = formatExpected(row);
+      if (expected) {
+        const cell = tr.querySelector('[data-label="Expected"] strong') || tr.querySelector('[data-label="Expected"]');
+        if (cell) cell.textContent = expected;
+      }
+      const observed = formatObserved(row);
+      if (observed) {
         const cell = tr.querySelector('[data-label="Observed"] strong') || tr.querySelector('[data-label="Observed"]');
-        if (cell) cell.textContent = typeof decision === 'string' ? decision : text(decision);
+        if (cell) cell.textContent = observed;
       }
-      if (measurement != null) {
+      const measurement = formatMeasurement(row);
+      if (measurement) {
         const cell = tr.querySelector('[data-label="Key Measurement"]');
-        if (cell) cell.textContent = typeof measurement === 'string' ? measurement : text(measurement);
+        if (cell) cell.textContent = measurement;
       }
-      if (cost != null) {
+      const cost = formatCost(row);
+      if (cost) {
         const cell = tr.querySelector('[data-label="Cost"]');
-        if (cell) cell.textContent = typeof cost === 'string' ? cost : text(cost);
+        if (cell) cell.textContent = cost;
       }
     }
   }

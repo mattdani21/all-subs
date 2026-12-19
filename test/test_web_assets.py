@@ -193,6 +193,59 @@ class EssayTests(unittest.TestCase):
         self.assertRegex(self.html, r"Failures\s*(?:&amp;|&)\s*Known Limits")
         self.assertIn("@container", self.html)
 
+    def test_hydration_handles_real_benchmark_schema(self):
+        marker = "/* ── Benchmark hydration from sanitized ./data/benchmark-results.json ── */"
+        self.assertIn(marker, self.html)
+        script = self.html.split(marker, 1)[1]
+        # Exact schema fields used by test/benchmark.py -> docs/data/benchmark-results.json
+        self.assertIn("summary.asr_rtf", script)
+        self.assertIn("hw.arch", script)
+        self.assertIn("hw.cpu_count", script)
+        self.assertIn("row.measurements", script)
+        self.assertIn("observed_decision", script)
+        self.assertIn("estimated_cost_usd", script)
+        self.assertIn("function formatHardware", script)
+        self.assertIn("function formatRtf", script)
+        self.assertIn("function formatMeasurement", script)
+        self.assertIn("function formatObserved", script)
+        self.assertIn("function formatCost", script)
+        # Never wipe a populated cell with an empty object/string render.
+        self.assertIn("if (measurement) {", script)
+        self.assertIn("if (cost) {", script)
+        self.assertIn("if (observed) {", script)
+        self.assertIn("if (!str) return;", script)
+        self.assertNotIn("text(measurement)", script)
+        for token in (
+            "ms local gate",
+            "ads stripped",
+            "hallucinations dropped",
+            "distractors ignored",
+            "ms local Whisper",
+            "Cloud 402 failover",
+            "' dropped · '",
+            "Object.entries(m)",
+        ):
+            with self.subTest(script_token=token):
+                self.assertIn(token, script)
+
+    def test_benchmark_static_fallback_matches_measured_results(self):
+        for expected in (
+            "Apple Silicon arm64 (10 cores) · 24 GB RAM · Darwin 25.6.0",
+            "0.14× realtime (1,702.6 ms / 12 s clip)",
+            "10.2 KB → 2.1 KB (−78.9% gzip)",
+            "0.73 ms local gate · 80 cues · 10.2 KB → 2.1 KB (−78.9% gzip)",
+            "119% runtime (+22 min past credits) · 2 ads stripped · 0 false accepts",
+            "4 hallucinations dropped · 2 speech cues kept · 350 ms onset snap (0.0 s err)",
+            "α = 1.0427 · +1.80 s · 15/15 1-to-1 (3 windows, 3 distractors ignored) · 0.0 s err",
+            "1,702.6 ms local Whisper on 12 s clip · RTF 0.14× · Cloud 402 failover",
+            "Apple Silicon arm64 (10-core, 24 GB RAM)",
+            "M3 / 8 GB",
+            '"asr_rtf": 0.1419',
+            '"observed_decision": "REJECT"',
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, self.html)
+
     def test_honest_limits_and_localhost_trust_boundary(self):
         section = self.lower
         self.assertIn("localhost is not a trust boundary", section)
