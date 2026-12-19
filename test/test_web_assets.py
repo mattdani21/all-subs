@@ -777,6 +777,9 @@ class ShowcasePlayerTests(unittest.TestCase):
                 self.assertRegex(html, r"addEventListener\(['\"]error['\"],\s*markGifFailed\)")
                 self.assertIn("classList.add('gif-failed')", html)
                 self.assertRegex(html, r"\.showcase-static\s*\{[^}]*object-fit:\s*contain;\s*background:\s*#090b10")
+                # .preview-toggle sets display:inline-flex, so hidden needs an explicit display:none rule.
+                self.assertRegex(html, r"\.preview-toggle\[hidden\]\s*\{[^}]*display:\s*none")
+                self.assertRegex(html, r"\.preview-fallback-link\[hidden\]\s*\{[^}]*display:\s*none")
 
 
 class NodeRuntimeTests(unittest.TestCase):
