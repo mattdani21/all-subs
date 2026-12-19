@@ -180,10 +180,12 @@
   }
   .showcase-frame video { opacity: 0; transition: none; }
   .showcase-frame.has-video video { opacity: 1; }
+  .showcase-fallback { display: block; }
+  .showcase-frame .showcase-static { display: none; object-fit: contain; background: #090b10; }
+  .showcase-frame.gif-failed .showcase-fallback { display: none; }
+  .showcase-frame.gif-failed .showcase-static { display: block; }
   .showcase-frame.has-video .showcase-fallback,
   .showcase-frame.has-video .showcase-static { display: none; }
-  .showcase-fallback { display: block; }
-  .showcase-static { display: none; }
   .showcase-bar {
     position: absolute; inset-inline: 0; inset-block-end: 0; z-index: 3;
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -200,6 +202,14 @@
   .preview-toggle:hover { filter: brightness(1.07); }
   .preview-toggle .pt-icon { font: 700 11px/1 var(--mono); min-inline-size: 10px; text-align: center; }
   .preview-toggle[data-playing="true"] { background: var(--ok); }
+  .preview-fallback-link {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-block-size: 38px; padding: 9px 14px; border-radius: 999px;
+    background: var(--accent); color: #140e06; text-decoration: none;
+    font: 700 12.5px/1 var(--sans); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  }
+  .preview-fallback-link:hover { filter: brightness(1.07); text-decoration: none; }
+  .preview-fallback-link[hidden] { display: none; }
   .showcase-note {
     font: 600 10.5px/1.4 var(--mono); letter-spacing: .04em; color: #e7edf5;
     background: rgba(8, 10, 14, .68); border: 1px solid rgba(255, 255, 255, .16);
@@ -366,6 +376,10 @@
   }
   .table-wrap tbody tr:last-child th, .table-wrap tbody tr:last-child td { border-bottom: 0; }
   .table-wrap tbody th { font: 600 12px/1.5 var(--mono); color: var(--accent-bright); white-space: nowrap; }
+  .table-wrap tbody th .fixture-meta {
+    display: block; margin-top: 5px; max-width: 270px;
+    font: 500 10.5px/1.55 var(--mono); color: var(--muted); white-space: normal;
+  }
   .table-wrap tbody td { color: var(--dim); line-height: 1.58; }
   .table-wrap tbody td strong { color: var(--text); font-weight: 620; }
   .table-wrap .observed-bad { color: #ffd596; }
@@ -386,6 +400,14 @@
     }
   }
   .table-note { margin: 10px 2px 0; font: 500 11.5px/1.6 var(--mono); color: var(--muted); }
+  .method-note {
+    margin: 0 auto 18px; padding: 15px 17px;
+    background: linear-gradient(100deg, rgba(110, 231, 168, .07), rgba(255, 255, 255, .015));
+    border: 1px solid rgba(110, 231, 168, .26); border-radius: 13px;
+    font-size: 13.5px; line-height: 1.65; color: #d8e0ea;
+  }
+  .method-note strong { color: #fff; font-weight: 640; }
+  .method-note code { font-size: .85em; }
 
   /* ── Tabs (hidden="until-found" + beforematch) ───────────────── */
   .bench-tabs { margin-top: 24px; }
@@ -494,6 +516,9 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .showcase-frame video { transition: none; }
+    .showcase-fallback { display: none; }
+    .showcase-frame .showcase-static { display: block; }
+    .showcase-frame.has-video .showcase-static { display: none; }
     .tab::after { transition: none; }
   }
   @media (forced-colors: active) {
@@ -578,7 +603,7 @@
 
       <figure class="showcase wide">
         <div class="showcase-frame" id="essay-showcase-frame">
-          <video id="essay-demo-video" muted loop playsinline preload="metadata" poster="hero.png" width="1200" height="675" aria-label="18-second captioned showcase of All Subs rendering bilingual subtitles over Shadow (2018)">
+          <video id="essay-demo-video" muted loop playsinline preload="auto" poster="hero.png" width="1200" height="675" aria-label="18-second captioned showcase of All Subs rendering bilingual subtitles over Shadow (2018)">
             <source src="media/demo-clip.mp4" type="video/mp4">
           </video>
           <img class="showcase-fallback" id="essay-showcase-fallback" src="media/demo-clip.gif" width="1200" height="675" loading="lazy" decoding="async" alt="18-second captioned screen recording showing All Subs bilingual subtitles over a film frame">
@@ -587,6 +612,7 @@
             <button type="button" class="preview-toggle" id="essay-video-toggle" data-playing="false" aria-label="Play 18-second preview">
               <span class="pt-icon" aria-hidden="true">▶</span><span class="pt-label">Play 18s preview</span>
             </button>
+            <a class="preview-fallback-link" id="essay-video-fallback-link" href="demo.html" hidden>Preview unavailable — open the interactive demo →</a>
             <span class="showcase-note">18-second captioned showcase</span>
           </div>
         </div>
@@ -647,11 +673,11 @@
           <div class="gate-copy">
             <span class="counter-label">Counterexample</span>
             <p>The first IMDb match for <em>Shadow</em> returned a heist movie's subtitles running <strong>22 minutes past the credits</strong>. Its last cue ended at 138 minutes against a 116-minute film: <code>138 ÷ 116 = 119.0%</code>, far above the 105% ceiling.</p>
-            <p><code>providers.accept()</code> checks more than the end timestamp: a cue-density floor (≥50 cues), a first cue no later than 35% into the film, and a last cue landing between <strong>70–105%</strong> of runtime. The heist track fails before a single mismatched line is rendered.</p>
+            <p><code>providers.accept()</code> checks more than the end timestamp: a cue-density floor (≥50 cues), a first cue no later than 35% into the film, and a last cue landing between <strong>70–105%</strong> of runtime. The heist track fails before a single mismatched line is rendered. Measured gate latency: <strong>0.46 ms</strong> on <code>wrong-cut-overrun-negative</code>, alongside <strong>0.73 ms</strong> on <code>zh-en-clean-retrieve</code> (in-memory, 0 network calls).</p>
             <p><strong>Candid limit:</strong> a same-length wrong-movie track still passes the coverage check. Runtime plausibility narrows the search; it does not prove the film is right. That is why transcript inspection, Title/IMDb override, and Check sync still exist.</p>
             <div class="measure-strip">
               <div class="measure-item bad"><span>Before the gate</span><strong>138 min track · +22 min past credits</strong></div>
-              <div class="measure-item good"><span>After the gate</span><strong>119% &gt; 105% · rejected in &lt;1 ms</strong></div>
+              <div class="measure-item good"><span>After the gate</span><strong>119% &gt; 105% · rejected in 0.46 ms (measured)</strong></div>
             </div>
             <div class="gate-cta-row">
               <a class="btn btn-amber" href="demo.html#gate-wrongcut">Trigger this failure live in the Playground →</a>
@@ -681,7 +707,7 @@ if first &gt; duration * 0.35: return False, "starts late"
             <span class="counter-label">Counterexample</span>
             <p>Left alone over rain and an orchestral score, Whisper confidently hallucinates <strong>“Thank you for watching”</strong> and <strong>“中文字幕志愿者”</strong> across 30-second spans. Confidence is high; speech rate and audio support say otherwise.</p>
             <p><code>ffmpeg silencedetect</code> maps quiet spans first. A chunk that is <strong>≥96% silent</strong> skips Whisper entirely. Surviving segments must clear a <strong>speech-rate (CPS) gate</strong>: a candidate at <code>0.6 chars/s</code> over <code>78% silent</code> audio is not speech in any language and is dropped.</p>
-            <p>Weak-repeat detection closes the loop: repeated lines backed by confident audio (a real sung chorus) survive, while low-confidence or silence-backed loops are removed. Finally, chunk-local <code>snap_to_onsets()</code> snaps cue starts to the first audible frame in ~<strong>29 ms</strong> — before the chunk offset is added, so timing stays chunk-relative.</p>
+            <p>Weak-repeat detection closes the loop: repeated lines backed by confident audio (a real sung chorus) survive, while low-confidence or silence-backed loops are removed. Finally, chunk-local <code>snap_to_onsets()</code> snaps cue starts to the first audible frame — before the chunk offset is added, so timing stays chunk-relative. Do not confuse its <strong>~29 ms compute time</strong> (<code>snap_to_onsets</code> execution time) with a timing shift: on Fixture 3 it corrects a <strong>350 ms onset shift</strong> (lead-in slop) with <strong>0.0 s residual error</strong>. The compute cost is dozens of times smaller than the shift it fixes.</p>
             <div class="measure-strip">
               <div class="measure-item bad"><span>Before the gate</span><strong>“Thank you for watching” · 0.6 chars/s · 78% silent</strong></div>
               <div class="measure-item good"><span>After the gate</span><strong>Dropped · quiet interval stays quiet</strong></div>
@@ -700,7 +726,7 @@ if conf &lt; 0.40: continue
 if dur &gt;= 10 and len(text) / dur &lt; 1.2: continue   # 0.6 chars/s fails
 if dur &gt;= 6  and len(text) / dur &lt; 0.8: continue
 weak = conf &lt; 0.60 or (silent / dur) &gt; 0.35       # chorus vs loop
-snap_to_onsets(cues, chunk_wav)                    # 29 ms, pre-offset</code></pre>
+snap_to_onsets(cues, chunk_wav)                    # 29 ms compute time, pre-offset</code></pre>
         </div>
       </article>
 
@@ -788,7 +814,11 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
         <h2 class="sec-title" id="benchmark-title">Five fixtures, measured locally — not a vibe check.</h2>
         <span class="badge-measured"><span class="dot" aria-hidden="true"></span>MEASURED LOCALLY</span>
       </div>
-      <p class="sec-lede">A deterministic harness runs five rights-cleared fixtures across languages, timing drift, incorrect candidates, and retrieval failure, recording fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance, fallback cost, and failures. For retrieval-capable cases it also records the counterfactual: $0 and seconds of retrieval against 11–17 minutes of local Whisper. Reproduce it on your own Mac with <a href="https://github.com/mattdani21/all-subs/blob/main/test/benchmark.py" target="_blank" rel="noopener"><code>test/benchmark.py</code></a>.</p>
+      <p class="sec-lede">A deterministic harness runs five rights-cleared fixtures across languages, timing drift, incorrect candidates, and retrieval failure, recording fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance, fallback cost, and failures. All five are <strong>synthetic fixtures</strong>, not commercial films; the separate full-film <em>Shadow</em> (2018) run supplies the real-world 2–8 s retrieval vs 11–17 min local ASR context. Reproduce with <a href="https://github.com/mattdani21/all-subs/blob/main/test/benchmark.py" target="_blank" rel="noopener"><code>test/benchmark.py</code></a>.</p>
+
+      <div class="method-note wide" aria-label="Benchmark methodology and provenance">
+        <strong>Methodology &amp; provenance:</strong> all five fixtures are <strong>rights-cleared synthetic fixtures</strong> generated deterministically offline by <code>test/benchmark.py</code> in an isolated temporary directory — <strong>not commercial films</strong>, with no copyrighted media, credentials, external network requests, or paid APIs. The <code>retrieve_median_ms</code> value (0.73 ms) times an in-memory coverage gate over a synthetic WebVTT track with 0 network calls; it is not a live network retrieval vs transcription comparison. The 12 s synthetic English TTS clip used for the ASR fallback includes Whisper model load in its RTF and is <strong>not linearly extrapolable</strong> to a two-hour film. That fixture keeps measured local compute separate from its failover: the 12 s local English TTS clip → local Whisper result is measured ($0.00 local compute), while the Cloud 402 failover is marked simulated — Cloud 402 failover: simulated, 0 network (simulated 402) — not a real paid API call. Separately, the original 116-minute <em>Shadow</em> (2018) run on the M3 / 8 GB machine took 11–17 min local ASR and ~$0.02–0.04 DeepSeek translation. Every fixture below carries its own provenance and configuration subline.
+      </div>
 
       <div class="bench-meta wide" aria-label="Benchmark environment and hydration status">
         <div class="bench-meta-item"><span>Hardware</span><strong id="bench-hardware" data-bench="hardware">Apple Silicon arm64 (10 cores) · 24 GB RAM · Darwin 25.6.0</strong></div>
@@ -812,7 +842,7 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
           </thead>
           <tbody id="bench-rows">
             <tr data-fixture="zh-en-clean-retrieve">
-              <th scope="row">zh-en-clean-retrieve</th>
+              <th scope="row">zh-en-clean-retrieve<small class="fixture-meta">Rights-cleared synthetic 80-cue ZH→EN WebVTT (zh -> en) · config: 60–6600 s of 6960 s film · 7 latency runs · 0 network</small></th>
               <td data-label="Gate / Category">Gate 1 · Coverage / retrieval</td>
               <td data-label="Expected"><strong>Retrieve · accept</strong></td>
               <td data-label="Observed" class="observed-ok"><strong>Accepted</strong></td>
@@ -820,7 +850,7 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
               <td data-label="Cost">$0.00</td>
             </tr>
             <tr data-fixture="wrong-cut-overrun-negative">
-              <th scope="row">wrong-cut-overrun-negative</th>
+              <th scope="row">wrong-cut-overrun-negative<small class="fixture-meta">Rights-cleared synthetic 138-min EN WebVTT (en -> en) + 2 Wyzie ad lines · config: 119% of 6960 s film · providers.accept() · 0 network</small></th>
               <td data-label="Gate / Category">Gate 1 · Coverage / negative fixture</td>
               <td data-label="Expected"><strong>Reject</strong></td>
               <td data-label="Observed" class="observed-bad"><strong>Rejected at gate</strong></td>
@@ -828,7 +858,7 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
               <td data-label="Cost">$0.00 · no cues shown</td>
             </tr>
             <tr data-fixture="rain-silence-hallucination-negative">
-              <th scope="row">rain-silence-hallucination-negative</th>
+              <th scope="row">rain-silence-hallucination-negative<small class="fixture-meta">Rights-cleared synthetic 24 s 16 kHz WAV (zh -> en) + 6 candidate ASR segments · config: 4 hallucination / 2 genuine, −45 dB silence · 350 ms is onset shift, not compute (~29 ms)</small></th>
               <td data-label="Gate / Category">Gate 2 · Silence &amp; speech-rate / negative fixture</td>
               <td data-label="Expected"><strong>Drop hallucination</strong></td>
               <td data-label="Observed" class="observed-bad"><strong>4 dropped · 2 kept</strong></td>
@@ -836,25 +866,25 @@ fit_alignment(pairs)        # constant median → Theil-Sen slope when justified
               <td data-label="Cost">$0.00 · local</td>
             </tr>
             <tr data-fixture="pal-ntsc-drift-sync">
-              <th scope="row">pal-ntsc-drift-sync</th>
+              <th scope="row">pal-ntsc-drift-sync<small class="fixture-meta">Rights-cleared synthetic 15-cue EN/ZH fixture (en / zh) + 3 distractors · config: injected α 1.0427, +1.80 s offset, 3 windows · 0 network</small></th>
               <td data-label="Gate / Category">Gate 4 · Sync &amp; drift</td>
               <td data-label="Expected"><strong>Fit drift · apply</strong></td>
               <td data-label="Observed" class="observed-ok"><strong>Corrected · undoable</strong></td>
               <td data-label="Key Measurement">α = 1.0427 · +1.80 s · 15/15 1-to-1 (3 windows, 3 distractors ignored) · 0.0 s err</td>
               <td data-label="Cost">$0.00 · local</td>
             </tr>
-            <tr data-fixture="ja-en-retrieval-miss-asr">
-              <th scope="row">ja-en-retrieval-miss-asr</th>
-              <td data-label="Gate / Category">Retrieval miss → explicit AI fallback</td>
+            <tr data-fixture="en-retrieval-miss-asr">
+              <th scope="row">en-retrieval-miss-asr<small class="fixture-meta">Rights-cleared synthetic 12 s local English TTS WAV (en -> en) · config: local whisper-cli large-v3-turbo (model load included), Cloud 402 simulated, 0 network</small></th>
+              <td data-label="Gate / Category">Retrieval miss (en -> en) → local Whisper fallback</td>
               <td data-label="Expected"><strong>Fallback to local ASR</strong></td>
               <td data-label="Observed" class="observed-bad"><strong>Fallback completed</strong></td>
-              <td data-label="Key Measurement">1,702.6 ms local Whisper on 12 s clip · RTF 0.14× · Cloud 402 failover</td>
-              <td data-label="Cost">$0.00 local Whisper</td>
+              <td data-label="Key Measurement">Measured: 12 s local English TTS clip · 1,702.6 ms local Whisper · RTF 0.14× · $0.00 local compute · Cloud 402 failover: simulated, 0 network (simulated 402)</td>
+              <td data-label="Cost">$0.00 local compute</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p class="table-note wide">Static fallback rows above mirror the measured five-fixture run on Apple Silicon arm64 / 10-core / 24 GB RAM; the original <em>Shadow</em> 116-minute film route timings were measured on an M3 / 8 GB machine. The table works with JavaScript off. When served over HTTP(S), a small progressive script fetches <code>./data/benchmark-results.json</code> (sanitized results only — no credentials, no media) and hydrates exact hardware, measured Whisper RTF, gzip byte savings, timestamp, and per-fixture observed decision, measurement and cost fields. If a JSON field is absent, the embedded fallback cell stays in place — cells are never overwritten with blank text.</p>
+      <p class="table-note wide">Static fallback rows above mirror the measured five-fixture run on Apple Silicon arm64 / 10-core / 24 GB RAM; the original <em>Shadow</em> 116-minute film route timings were measured on an M3 / 8 GB machine. The 12 s synthetic TTS clip is not the 116-minute film: its measured 1,702.6 ms RTF includes model load and is not linearly extrapolable to a 2-hour film; separately, the full-film <em>Shadow</em> run took 11–17 min local ASR and ~$0.02–0.04 DeepSeek translation. The table works with JavaScript off. When served over HTTP(S), a small progressive script fetches <code>./data/benchmark-results.json</code> (sanitized results only — no credentials, no media) and hydrates exact hardware, measured Whisper RTF, gzip byte savings, timestamp, and per-fixture observed decision, measurement and cost fields. If a JSON field is absent, the embedded fallback cell stays in place — cells are never overwritten with blank text.</p>
 
       <div class="bench-tabs wide">
         <div class="tablist" role="tablist" aria-label="Benchmark evidence" focusgroup="tablist nomemory">
@@ -881,11 +911,11 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
         <div role="tabpanel" aria-labelledby="btab-record" hidden="until-found">
           <div class="panel-inner">
             <ul>
-              <li><strong>Fixture &amp; provenance</strong> — identifier, rights-cleared source, language pair, duration, checksum.</li>
-              <li><strong>Configuration</strong> — route, model, chunk schedule, thresholds, and explicit-Consent mode where applicable.</li>
+              <li><strong>Fixture &amp; provenance</strong> — identifier, rights-cleared <em>synthetic</em> source description, language pair, duration and offline generation; no commercial films or copyrighted media.</li>
+              <li><strong>Configuration</strong> — route, thresholds, chunk schedule, synthetic input sizes, serialization and 0 network calls; Fixture 5 marks its Cloud 402 failover as simulated.</li>
               <li><strong>Expected outcome</strong> — accept / reject / sync / fallback, declared before running.</li>
-              <li><strong>Observed decision</strong> — what the router actually chose, including wrong-cut, hallucination, drift and miss cases.</li>
-              <li><strong>Measurements</strong> — latency, alignment error (MAD, scale, offset), acceptance, fallback cost, failure notes.</li>
+              <li><strong>Observed decision</strong> — what the router actually chose, including wrong-cut, hallucination, drift and fallback cases.</li>
+              <li><strong>Measurements</strong> — latency, alignment error (residual error, scale, offset), acceptance, local compute cost, and failure notes; <code>retrieve_median_ms</code> is an in-memory gate timing, not live network retrieval.</li>
             </ul>
           </div>
         </div>
@@ -910,7 +940,7 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
       <aside class="limits wide" id="limits" aria-labelledby="limits-title">
         <h3 id="limits-title">Failures &amp; Known Limits</h3>
         <ul>
-          <li><strong>Retrieval can miss entirely.</strong> The <code>ja-en-retrieval-miss-asr</code> fixture is a real miss: no usable track, so the router falls back to local Whisper — 11–17 minutes and ~$0.02–0.04, not 2–8 seconds. Retrieval-first is fast only when a trustworthy track exists.</li>
+          <li><strong>Retrieval can miss entirely.</strong> The <code>en-retrieval-miss-asr</code> fixture exercises a retrieval miss on a rights-cleared synthetic 12 s local English TTS clip (<code>en -> en</code>): measured <strong>1,702.6 ms</strong> local Whisper (<strong>RTF 0.14×</strong>, including model load) at <strong>$0.00 local compute</strong>, with the Cloud 402 failover <strong>simulated (0 network)</strong>. That 12 s RTF is not linearly extrapolable to a two-hour film; separately, the full-film <em>Shadow</em> (2018) run on the M3 / 8 GB machine took 11–17 min local ASR and ~$0.02–0.04 DeepSeek translation, not 2–8 seconds. Retrieval-first is fast only when a trustworthy track exists.</li>
           <li><strong>Coverage cannot detect a same-length wrong film.</strong> 70–105% is a plausibility gate, not semantic proof. Same-runtime wrong tracks still require transcript inspection, Title/IMDb override, or Check sync.</li>
           <li><strong>Check sync is conservative by design.</strong> It refuses to shift when fewer than 8 lines match, fewer than 2 windows match on feature-length films, or MAD exceeds 1.2 s. Cross-language tracks produce few matches and are reported rather than shifted.</li>
           <li><strong>ASR hallucinations are reduced, not eliminated.</strong> Silence skip, CPS and weak-repeat gates catch the observed rain/score failures, but unusual music, very quiet dialogue, or repeated sung lines can still slip through — or be over-filtered.</li>
@@ -947,7 +977,7 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
         </article>
       </div>
       <div class="trust-line wide">
-        <strong>Threat model in one line:</strong> a web page can neither reach your loopback engine without the pairing token nor make the extension spend money or read keys on its behalf.
+        <strong>Defense in depth:</strong> <code>Host</code>/<code>Origin</code>/<code>Content-Type</code> validation, a <code>0600</code> Bearer pairing token, the content-script <code>/api/config</code> restriction, <code>e.isTrusted</code> click checks, and extension-only Cloud consent defend against untrusted web pages reaching the loopback API or silently triggering paid Cloud runs. No single layer is assumed to be sufficient on its own.
       </div>
     </div>
   </section>
@@ -1176,11 +1206,14 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
   const video = document.getElementById('essay-demo-video');
   const frame = document.getElementById('essay-showcase-frame');
   const btn = document.getElementById('essay-video-toggle');
+  const fallbackLink = document.getElementById('essay-video-fallback-link');
+  const gifFallback = document.getElementById('essay-showcase-fallback');
   if (!video || !frame || !btn) return;
   const label = btn.querySelector('.pt-label');
   const icon = btn.querySelector('.pt-icon');
   const mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
   let failed = false;
+  let autoplayTried = false;
 
   function sync() {
     const playing = !video.paused && !video.ended;
@@ -1194,29 +1227,43 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
     if (failed) return;
     frame.classList.add('has-video');
     sync();
-    if (!mqReduce.matches) video.play().catch(() => {});
+    if (!mqReduce.matches && !autoplayTried) {
+      autoplayTried = true;
+      video.play().catch(() => {});
+    }
   }
   function markFailed() {
     failed = true;
     frame.classList.remove('has-video');
+    btn.hidden = true;
+    if (fallbackLink) fallbackLink.hidden = false;
     sync();
   }
+  function markGifFailed() {
+    frame.classList.add('gif-failed');
+  }
 
-  video.addEventListener('loadeddata', markReady);
+  ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach((ev) => video.addEventListener(ev, markReady));
   video.addEventListener('play', sync);
   video.addEventListener('pause', sync);
   video.addEventListener('ended', sync);
   video.addEventListener('error', markFailed);
   const source = video.querySelector('source');
   if (source) source.addEventListener('error', markFailed);
+  if (gifFallback) {
+    gifFallback.addEventListener('error', markGifFailed);
+    if (gifFallback.complete && gifFallback.naturalWidth === 0) markGifFailed();
+  }
 
   btn.addEventListener('click', () => {
-    if (failed) {
-      if (label) label.textContent = 'Preview unavailable — open the demo';
-      return;
+    if (failed) return;
+    if (video.paused) {
+      video.play().catch((err) => {
+        if (err && err.name !== 'NotAllowedError') markFailed();
+      });
+    } else {
+      video.pause();
     }
-    if (video.paused) video.play().catch(markFailed);
-    else video.pause();
   });
 
   function onMotionChange() {
@@ -1224,7 +1271,8 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
   }
   if (typeof mqReduce.addEventListener === 'function') mqReduce.addEventListener('change', onMotionChange);
 
-  if (video.readyState >= 2) markReady();
+  if (video.error) markFailed();
+  else if (video.readyState >= 1) markReady();
   sync();
 })();
 
@@ -1253,6 +1301,12 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
     const v = Number(n);
     if (!Number.isFinite(v)) return '';
     return Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+  };
+  const fmtErr = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    if (Math.abs(v) < 1e-9) return '0.0';
+    return String(Math.round(v * 1000) / 1000);
   };
   const withCommas = (n, digits) => {
     const fixed = Number(n).toFixed(digits == null ? 0 : digits);
@@ -1322,7 +1376,7 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
   }
   function formatRtf(data) {
     const summary = data && data.summary && typeof data.summary === 'object' ? data.summary : {};
-    let fx = fixtureById(data, 'ja-en-retrieval-miss-asr');
+    let fx = fixtureById(data, 'en-retrieval-miss-asr');
     if (!fx) {
       fx = getFixtures(data).find((row) => row && row.measurements && typeof row.measurements === 'object' && row.measurements.asr_rtf != null) || null;
     }
@@ -1452,13 +1506,16 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
       if (parts.length) return parts.join(' · ');
     } else if (id === 'wrong-cut-overrun-negative') {
       const ratio = num(m.runtime_ratio_pct != null ? m.runtime_ratio_pct : cfg.runtime_ratio_pct);
-      const reason = m.gate_reason || cfg.gate_reason || '';
-      let overMin = null;
-      const mm = String(reason).match(/(\d+(?:\.\d+)?)\s*min/);
-      if (mm) overMin = mm[1];
-      if (ratio != null) push(fmtPlain(ratio) + '% runtime' + (overMin != null ? ' (+' + overMin + ' min past credits)' : ''));
+      const reason = m.gate_reason || '';
+      let overMin = num(m.overrun_minutes);
+      if (overMin == null) {
+        const mm = String(reason).match(/runs\s+(\d+(?:\.\d+)?)\s*min\s+past/i);
+        if (mm) overMin = mm[1];
+      }
+      if (ratio != null) push(fmtPlain(ratio) + '% runtime' + (overMin != null ? ' (+' + fmtPlain(overMin) + ' min past credits)' : ''));
       else if (reason) push(reason);
-      const ads = num(m.ads_removed != null ? m.ads_removed : (m.injected_ad_count != null ? m.injected_ad_count : cfg.ad_lines_injected));
+      // Observed count only: never substitute input configuration values as results.
+      const ads = num(m.ads_removed);
       if (ads != null) push(fmtPlain(ads) + ' ads stripped');
       const fa = num(m.false_accepts);
       if (fa != null) push(fmtPlain(fa) + ' false accepts');
@@ -1479,7 +1536,7 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
           const a = num(m.snapped_start_s), b = num(m.expected_onset_s);
           if (a != null && b != null) err = Math.abs(a - b);
         }
-        push(fmtPlain(snap) + ' ms onset snap' + (err != null ? ' (' + err.toFixed(1) + ' s err)' : ''));
+        push(fmtPlain(snap) + ' ms onset snap' + (err != null ? ' (' + fmtErr(err) + ' s err)' : ''));
       }
       if (parts.length) return parts.join(' · ');
     } else if (id === 'pal-ntsc-drift-sync') {
@@ -1497,20 +1554,23 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
         if (dist != null && dist > 0) detail.push(fmtPlain(dist) + (Math.round(dist) === 1 ? ' distractor ignored' : ' distractors ignored'));
         push(fmtPlain(pairs) + '/' + fmtPlain(unique != null ? unique : pairs) + ' 1-to-1' + (detail.length ? ' (' + detail.join(', ') + ')' : ''));
       }
-      let err = num(m.alignment_error_s);
-      if (err == null) err = num(m.aligned_vs_injected_max_error_s);
-      if (err == null) err = num(m.offset_error_s);
-      if (err != null) push(err.toFixed(1) + ' s err');
+      const err = num(m.alignment_error_s);
+      if (err != null) push(fmtErr(err) + ' s err');
       if (parts.length) return parts.join(' · ');
-    } else if (id === 'ja-en-retrieval-miss-asr') {
+    } else if (id === 'en-retrieval-miss-asr') {
       const asrLatency = num(m.asr_latency_ms != null ? m.asr_latency_ms : m.latency_ms);
       const clip = num(m.clip_seconds != null ? m.clip_seconds : cfg.clip_seconds);
-      if (asrLatency != null) {
-        push(withCommas(asrLatency, 1) + ' ms local Whisper' + (clip != null ? ' (' + fmtPlain(clip) + ' s clip)' : ''));
-      }
+      const measured = [];
+      if (clip != null) measured.push(fmtPlain(clip) + ' s local English TTS clip');
+      if (asrLatency != null) measured.push(withCommas(asrLatency, 1) + ' ms local Whisper');
       const rtf = num(m.asr_rtf);
-      if (rtf != null) push('RTF ' + rtf.toFixed(2) + '×');
-      if (m.cloud_402_simulated === true || /402/.test(String(m.cloud_402_error || ''))) push('Cloud 402 failover');
+      if (rtf != null) measured.push('RTF ' + rtf.toFixed(2) + '×');
+      const usd = num(m.estimated_cost_usd);
+      if (usd != null) measured.push(Math.abs(usd) < 0.005 ? '$0.00 local compute' : '$' + usd.toFixed(2) + ' local compute');
+      if (measured.length) push('Measured: ' + measured.join(' · '));
+      if (m.cloud_402_simulated === true || /402/.test(String(m.cloud_402_error || ''))) {
+        push('Cloud 402 failover: simulated, 0 network (simulated 402)');
+      }
       if (parts.length) return parts.join(' · ');
     }
 
@@ -1520,7 +1580,7 @@ cd all-subs &amp;&amp; python3 test/benchmark.py --check</code></pre>
     if (cues != null) push(fmtPlain(cues) + ' cues');
     if (m.gate_reason) push(String(m.gate_reason));
     const err = num(m.alignment_error_s);
-    if (err != null) push(err.toFixed(1) + ' s err');
+    if (err != null) push(fmtErr(err) + ' s err');
     const scale = num(m.drift_scale);
     if (scale != null && Math.abs(scale - 1) > 1e-9) push('α = ' + fmtScale(scale));
     const pairs = num(m.pairs_matched);

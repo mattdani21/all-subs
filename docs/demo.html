@@ -528,13 +528,13 @@
     .scene-btns { grid-template-columns: 1fr; }
     .stage-chips { max-inline-size: calc(100% - 24px); }
     .stage-chips #scene-chip { display: none; }
+    .pill-btn { margin-inline-start: 0; }
     .slider-grid { grid-template-columns: 1fr 1fr; }
     .foot { padding: 8px 14px 34px; }
   }
   @media (max-width: 440px) {
     .gate-btns { grid-template-columns: 1fr; }
     .transport-spacer { display: none; }
-    .pill-btn { margin-inline-start: auto; }
     .sim-badge { font-size: 9.5px; padding: 6px 8px; }
     .top-link { display: none; }
     .top-link.top-essay { display: inline-block; }
@@ -578,8 +578,8 @@
       <p><strong>Zero-install browser simulation:</strong> route traces, Whisper timing &amp; gate failures run deterministically in-browser — no engine, no credentials, no external media.</p>
     </div>
     <div class="truth-item real">
-      <span class="truth-tag"><span class="dot" aria-hidden="true"></span>Real right here</span>
-      <p><strong>Real extension logic:</strong> Shadow DOM dual-cue overlay, an engine-free <code>.srt</code>/<code>.vtt</code> parser &amp; exporter, searchable transcript seek, and timing/style engine match the real extension.</p>
+      <span class="truth-tag"><span class="dot" aria-hidden="true"></span>Mirrors extension/overlay.js</span>
+      <p><strong>Mirrors extension/overlay.js:</strong> Shadow DOM dual-cue overlay, an engine-free <code>.srt</code>/<code>.vtt</code> parser &amp; exporter, searchable transcript seek, and timing/style engine re-implemented in-browser to mirror the installed extension.</p>
     </div>
   </div>
 </section>
