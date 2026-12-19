@@ -8,7 +8,6 @@ import json
 import re
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,6 +37,91 @@ DEMO_GATE_LINKS = (
 
 def read(path):
     return path.read_text(encoding="utf-8")
+
+
+def hydrate_via_node(node, data):
+    """Execute docs/essay.html's hydrate(data) in Node via stdin only.
+
+    HTML and JSON are embedded as literals so Node never resolves or reads a
+    path under /Users (which fails under Flight Deck's sandbox-exec profile).
+    """
+    script = (
+        "const vm = require('vm');\n"
+        "const essayHtml = " + json.dumps(read(ESSAY)) + ";\n"
+        "const data = " + json.dumps(data) + ";\n"
+        + r"""
+const marker = '/* ── Benchmark hydration from sanitized ./data/benchmark-results.json ── */';
+const idx = essayHtml.indexOf(marker);
+if (idx < 0) throw new Error('benchmark hydration marker not found');
+let block = essayHtml.slice(idx);
+const endScript = block.indexOf('</script>');
+if (endScript < 0) throw new Error('hydration script end not found');
+block = block.slice(0, endScript);
+const fetchGuard = "if (location.protocol === 'http:' || location.protocol === 'https:')";
+if (!block.includes(fetchGuard)) throw new Error('hydration fetch guard not found');
+block = block.replace(fetchGuard, "globalThis.__hydrate = hydrate; if (false)");
+
+const rows = {};
+for (const fixture of data.fixtures || []) {
+  if (!fixture || !fixture.fixture) continue;
+  rows[fixture.fixture] = { cells: {} };
+}
+function cellFor(row, label) {
+  if (!row.cells[label]) {
+    const cell = { textContent: '', querySelector() { return cell; } };
+    row.cells[label] = cell;
+  }
+  return row.cells[label];
+}
+const staticEls = {};
+const document = {
+  getElementById(id) {
+    if (!staticEls[id]) staticEls[id] = { textContent: '' };
+    return staticEls[id];
+  },
+  querySelector(sel) {
+    const m = /^tr\[data-fixture="([^"]+)"\]$/.exec(sel);
+    if (!m || !rows[m[1]]) return null;
+    const row = rows[m[1]];
+    return {
+      querySelector(cellSel) {
+        const lm = /\[data-label="([^"]+)"\]/.exec(cellSel);
+        return lm ? cellFor(row, lm[1]) : null;
+      }
+    };
+  },
+  querySelectorAll() { return []; }
+};
+const ctx = { document };
+vm.createContext(ctx);
+vm.runInContext(block, ctx);
+if (typeof ctx.__hydrate !== 'function') throw new Error('hydrate function not available');
+ctx.__hydrate(data);
+const out = { static: {}, rows: {} };
+for (const [k, v] of Object.entries(staticEls)) out.static[k] = v.textContent;
+for (const [id, row] of Object.entries(rows)) {
+  out.rows[id] = {};
+  for (const [label, cell] of Object.entries(row.cells)) out.rows[id][label] = cell.textContent;
+}
+console.log('HYDRATE_JSON:' + JSON.stringify(out));
+"""
+    )
+    result = subprocess.run(
+        [node, "-"],
+        input=script,
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    if result.returncode != 0:
+        raise AssertionError(
+            "hydrate(data) Node check failed:\nSTDOUT: %s\nSTDERR: %s"
+            % (result.stdout, result.stderr)
+        )
+    for line in reversed(result.stdout.splitlines()):
+        if line.startswith("HYDRATE_JSON:"):
+            return json.loads(line[len("HYDRATE_JSON:"):])
+    raise AssertionError("hydrate(data) Node check produced no JSON output:\n%s" % result.stdout)
 
 
 class CommonPageTests(unittest.TestCase):
@@ -268,20 +352,222 @@ class EssayTests(unittest.TestCase):
         self.assertGreaterEqual(self.html.count('class="fixture-meta"'), 5)
 
     def test_essay_matches_benchmark_results_json_when_present(self):
-        data_path = DOCS / "data" / "benchmark-results.json"
-        if not data_path.is_file():
-            self.skipTest("docs/data/benchmark-results.json not present on this branch")
-        data = json.loads(read(data_path))
-        fixtures = data.get("fixtures") if isinstance(data, dict) else None
-        self.assertIsInstance(fixtures, list)
-        assert isinstance(fixtures, list)
-        ids = [row.get("fixture") for row in fixtures if isinstance(row, dict) and row.get("fixture")]
-        self.assertEqual(len(ids), 5, "expected 5 benchmark fixtures: %r" % (ids,))
-        self.assertIn("en-retrieval-miss-asr", ids)
-        for fid in ids:
+        # Always verify the embedded static fallback covers all five fixtures.
+        for fid in BENCHMARK_FIXTURES:
             with self.subTest(fixture=fid):
                 self.assertIn(fid, self.html)
                 self.assertRegex(self.html, r'<tr\b[^>]*data-fixture="%s"' % re.escape(fid))
+        self.assertIn("function hydrate(data)", self.html)
+        node = shutil.which("node")
+        synthetic = {
+            "generated_at": "2026-12-19T00:00:00Z",
+            "hardware": {"os": "Darwin 25.6.0", "arch": "arm64", "cpu_count": 10, "ram_gb": 24.0},
+            "summary": {"asr_rtf": 0.1419},
+            "fixtures": [
+                {
+                    "fixture": "zh-en-clean-retrieve",
+                    "expected_outcome": "ACCEPT",
+                    "observed_decision": "ACCEPT",
+                    "measurements": {
+                        "latency_ms": 0.73, "cues_out": 80, "raw_bytes": 10177,
+                        "gzip_bytes": 2148, "gzip_reduction_pct": 78.9, "estimated_cost_usd": 0,
+                    },
+                },
+                {
+                    "fixture": "wrong-cut-overrun-negative",
+                    "expected_outcome": "REJECT",
+                    "observed_decision": "REJECT",
+                    "measurements": {
+                        "runtime_ratio_pct": 119, "gate_reason": "runs 22 min past the film",
+                        "ads_removed": 2, "false_accepts": 0, "estimated_cost_usd": 0,
+                    },
+                },
+                {
+                    "fixture": "rain-silence-hallucination-negative",
+                    "expected_outcome": "REJECT_HALLUCINATIONS",
+                    "observed_decision": "REJECT_HALLUCINATIONS",
+                    "measurements": {
+                        "hallucinations_dropped": 4, "cues_in": 6, "cues_out": 2,
+                        "onset_snap_ms": 350, "alignment_error_s": 0.0, "estimated_cost_usd": 0,
+                    },
+                },
+                {
+                    "fixture": "pal-ntsc-drift-sync",
+                    "expected_outcome": "ALIGN_DRIFT",
+                    "observed_decision": "ALIGN_DRIFT",
+                    "measurements": {
+                        "drift_scale": 1.0427, "offset_s": 1.83, "pairs_matched": 15,
+                        "unique_cues_matched": 15, "windows_matched": 3,
+                        "duplicate_distractors": 3, "alignment_error_s": 0.03,
+                        "estimated_cost_usd": 0,
+                    },
+                },
+                {
+                    "fixture": "en-retrieval-miss-asr",
+                    "expected_outcome": "FALLBACK_ASR",
+                    "observed_decision": "FALLBACK_ASR",
+                    "measurements": {
+                        "clip_seconds": 12, "asr_latency_ms": 1702.6, "asr_rtf": 0.1419,
+                        "estimated_cost_usd": 0, "cloud_402_simulated": True,
+                        "cloud_402_error": "HTTP 402",
+                    },
+                },
+            ],
+        }
+        synthetic_by_id = {row["fixture"]: row for row in synthetic["fixtures"]}
+        if node:
+            hydrated = hydrate_via_node(node, synthetic)
+            for fid in BENCHMARK_FIXTURES:
+                with self.subTest(hydrate_fixture=fid):
+                    cells = hydrated["rows"].get(fid)
+                    self.assertIsNotNone(cells, "hydrate(data) did not touch row %s" % fid)
+                    assert cells is not None
+                    for label in ("Expected", "Observed", "Key Measurement", "Cost"):
+                        self.assertTrue(
+                            cells.get(label, "").strip(),
+                            "hydrate(data) produced empty %s for %s" % (label, fid),
+                        )
+                    self._assert_key_measurements(synthetic_by_id[fid], cells["Key Measurement"])
+            for key in ("bench-hardware", "bench-rtf", "bench-gzip", "bench-timestamp"):
+                with self.subTest(hydrate_field=key):
+                    self.assertTrue(hydrated["static"].get(key, "").strip(), "hydrate(data) left %s empty" % key)
+        else:
+            self.assertIn("observed_decision", self.html)
+            self.assertIn("estimated_cost_usd", self.html)
+
+        # During merged integration the real sanitized JSON is present: verify every
+        # fixture ID and key measured field hydrates cleanly against the essay.
+        data_path = DOCS / "data" / "benchmark-results.json"
+        if data_path.is_file():
+            data = json.loads(read(data_path))
+            fixtures = data.get("fixtures") if isinstance(data, dict) else None
+            self.assertIsInstance(fixtures, list)
+            assert isinstance(fixtures, list)
+            ids = [row.get("fixture") for row in fixtures if isinstance(row, dict) and row.get("fixture")]
+            self.assertEqual(len(ids), 5, "expected 5 benchmark fixtures: %r" % (ids,))
+            self.assertEqual(set(ids), set(BENCHMARK_FIXTURES), "fixture IDs differ from essay rows: %r" % (ids,))
+            self.assertIn("en-retrieval-miss-asr", ids)
+            for fid in ids:
+                with self.subTest(integration_fixture=fid):
+                    self.assertIn(fid, self.html)
+                    self.assertRegex(self.html, r'<tr\b[^>]*data-fixture="%s"' % re.escape(fid))
+            if node:
+                hydrated = hydrate_via_node(node, data)
+                for row in fixtures:
+                    if not isinstance(row, dict) or not row.get("fixture"):
+                        continue
+                    fid = row["fixture"]
+                    with self.subTest(integration_measurements=fid):
+                        cells = hydrated["rows"].get(fid)
+                        self.assertIsNotNone(cells, "hydrate(data) did not touch row %s" % fid)
+                        assert cells is not None
+                        for label in ("Expected", "Observed", "Key Measurement", "Cost"):
+                            self.assertTrue(
+                                cells.get(label, "").strip(),
+                                "hydrate(data) produced empty %s for %s" % (label, fid),
+                            )
+                        self.assertIn(cells["Observed"], self.html)
+                        self.assertIn(cells["Expected"], self.html)
+                        self._assert_key_measurements(row, cells["Key Measurement"])
+
+    def _plain(self, value):
+        v = float(value)
+        if abs(v - round(v)) < 1e-9:
+            return str(int(round(v)))
+        return str(round(v, 4))
+
+    def _err(self, value):
+        v = float(value)
+        if abs(v) < 1e-9:
+            return "0.0"
+        r = round(v * 1000) / 1000
+        return str(int(r)) if r.is_integer() else str(r)
+
+    def _pct(self, value):
+        v = float(value)
+        if abs(v - round(v)) < 1e-9:
+            return str(int(round(v)))
+        return str(round(v * 10) / 10)
+
+    def _assert_key_measurements(self, row, measurement):
+        fid = row.get("fixture")
+        m = row.get("measurements") if isinstance(row.get("measurements"), dict) else {}
+        cfg = row.get("configuration") if isinstance(row.get("configuration"), dict) else {}
+        plain, err, pct = self._plain, self._err, self._pct
+        if fid == "zh-en-clean-retrieve":
+            if m.get("cues_out") is not None:
+                self.assertIn("%s cues" % plain(m["cues_out"]), measurement)
+            zipped = m.get("gzip_bytes") if m.get("gzip_bytes") is not None else m.get("gzipped_bytes")
+            if m.get("raw_bytes") is not None and zipped is not None:
+                self.assertIn("%.1f KB → %.1f KB" % (float(m["raw_bytes"]) / 1000, float(zipped) / 1000), measurement)
+            saved = m.get("gzip_reduction_pct") if m.get("gzip_reduction_pct") is not None else m.get("saved_pct")
+            if saved is not None:
+                self.assertIn("%s%% gzip" % pct(saved), measurement)
+        elif fid == "wrong-cut-overrun-negative":
+            ratio = m.get("runtime_ratio_pct") if m.get("runtime_ratio_pct") is not None else cfg.get("runtime_ratio_pct")
+            if ratio is not None:
+                self.assertIn("%s%% runtime" % plain(ratio), measurement)
+            mm = re.search(r"runs\s+(\d+(?:\.\d+)?)\s*min\s+past", str(m.get("gate_reason") or ""), flags=re.IGNORECASE)
+            if mm:
+                self.assertIn("+%s min past credits" % mm.group(1), measurement)
+            if m.get("ads_removed") is not None:
+                self.assertIn("%s ads stripped" % plain(m["ads_removed"]), measurement)
+            if m.get("false_accepts") is not None:
+                self.assertIn("%s false accepts" % plain(m["false_accepts"]), measurement)
+        elif fid == "rain-silence-hallucination-negative":
+            if m.get("hallucinations_dropped") is not None:
+                self.assertIn("%s hallucinations dropped" % plain(m["hallucinations_dropped"]), measurement)
+            if m.get("cues_out") is not None:
+                kept = m["cues_out"]
+                self.assertIn(
+                    "%s speech cue%s kept" % (plain(kept), "" if int(round(float(kept))) == 1 else "s"),
+                    measurement,
+                )
+            if m.get("onset_snap_ms") is not None:
+                self.assertIn("%s ms onset snap" % plain(m["onset_snap_ms"]), measurement)
+            if m.get("alignment_error_s") is not None:
+                self.assertIn("%s s err" % err(m["alignment_error_s"]), measurement)
+        elif fid == "pal-ntsc-drift-sync":
+            if m.get("drift_scale") is not None:
+                scale = round(float(m["drift_scale"]), 5)
+                scale_s = str(int(scale)) if float(scale).is_integer() else str(scale)
+                self.assertIn("α = %s" % scale_s, measurement)
+            if m.get("offset_s") is not None:
+                off = float(m["offset_s"])
+                self.assertIn(("+%.2f s" if off >= 0 else "−%.2f s") % abs(off), measurement)
+            if m.get("pairs_matched") is not None:
+                pairs = m["pairs_matched"]
+                unique = m.get("unique_cues_matched")
+                if unique is None:
+                    unique = m.get("cues_out") if m.get("cues_out") is not None else pairs
+                self.assertIn("%s/%s 1-to-1" % (plain(pairs), plain(unique)), measurement)
+            if m.get("windows_matched") is not None:
+                windows = m["windows_matched"]
+                self.assertIn(
+                    "%s window%s" % (plain(windows), "" if int(round(float(windows))) == 1 else "s"),
+                    measurement,
+                )
+            if m.get("duplicate_distractors") is not None and float(m["duplicate_distractors"]) > 0:
+                dist = m["duplicate_distractors"]
+                self.assertIn(
+                    "%s distractor%s ignored" % (plain(dist), "" if int(round(float(dist))) == 1 else "s"),
+                    measurement,
+                )
+            if m.get("alignment_error_s") is not None:
+                self.assertIn("%s s err" % err(m["alignment_error_s"]), measurement)
+        elif fid == "en-retrieval-miss-asr":
+            clip = m.get("clip_seconds") if m.get("clip_seconds") is not None else cfg.get("clip_seconds")
+            if clip is not None:
+                self.assertIn("%s s local English TTS clip" % plain(clip), measurement)
+            lat = m.get("asr_latency_ms") if m.get("asr_latency_ms") is not None else m.get("latency_ms")
+            if lat is not None:
+                self.assertIn("{:,.1f} ms local Whisper".format(float(lat)), measurement)
+            if m.get("asr_rtf") is not None:
+                self.assertIn("RTF %.2f×" % float(m["asr_rtf"]), measurement)
+            if m.get("estimated_cost_usd") is not None and abs(float(m["estimated_cost_usd"])) < 0.005:
+                self.assertIn("$0.00 local compute", measurement)
+            if m.get("cloud_402_simulated") is True or "402" in str(m.get("cloud_402_error") or ""):
+                self.assertIn("simulated 402", measurement)
 
     def test_benchmark_static_fallback_matches_measured_results(self):
         for expected in (
@@ -502,39 +788,35 @@ class NodeRuntimeTests(unittest.TestCase):
 
     def test_all_inline_scripts_pass_node_syntax_check(self):
         node = self.node()
-        with tempfile.TemporaryDirectory() as tmp:
-            for name, path in PAGES:
-                html = read(path)
-                blocks = re.findall(r"<script(?P<attrs>[^>]*)>(?P<code>.*?)</script>", html, flags=re.S | re.I)
-                self.assertTrue(blocks, "%s has no inline scripts to check" % name)
-                for index, (attrs, code) in enumerate(blocks, 1):
-                    if not code.strip():
-                        continue
-                    js_path = Path(tmp) / ("%s_%d.js" % (name.replace(".", "_"), index))
-                    js_path.write_text(code, encoding="utf-8")
-                    result = subprocess.run(
-                        [node, "--check", str(js_path)],
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
+        for name, path in PAGES:
+            html = read(path)
+            blocks = re.findall(r"<script(?P<attrs>[^>]*)>(?P<code>.*?)</script>", html, flags=re.S | re.I)
+            self.assertTrue(blocks, "%s has no inline scripts to check" % name)
+            for index, (attrs, code) in enumerate(blocks, 1):
+                if not code.strip():
+                    continue
+                # Pipe source via stdin so Node's loader never resolves a path under /Users.
+                result = subprocess.run(
+                    [node, "--check"],
+                    input=code,
+                    text=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+                with self.subTest(page=name, script=index):
+                    self.assertEqual(
+                        result.returncode,
+                        0,
+                        "node --check failed for %s inline script %d:\n%s" % (name, index, result.stderr),
                     )
-                    with self.subTest(page=name, script=index):
-                        self.assertEqual(
-                            result.returncode,
-                            0,
-                            "node --check failed for %s inline script %d:\n%s" % (name, index, result.stderr),
-                        )
 
     def test_node_runtime_smoke_demo_sample_and_essay_measurements(self):
         node = self.node()
-        script = r"""
-const fs = require('fs');
-const vm = require('vm');
-
-const demoPath = process.argv[2];
-const essayPath = process.argv[3];
-
-const demoHtml = fs.readFileSync(demoPath, 'utf8');
+        script = (
+            "const vm = require('vm');\n"
+            "const demoHtml = " + json.dumps(read(DEMO)) + ";\n"
+            "const essayHtml = " + json.dumps(read(ESSAY)) + ";\n"
+            + r"""
 const vttMatch = demoHtml.match(/const SAMPLE_VTT = `([\s\S]*?)`;/);
 if (!vttMatch) throw new Error('SAMPLE_VTT not found in demo.html');
 const parserStart = demoHtml.indexOf('function cleanCueText(lines)');
@@ -553,7 +835,6 @@ if (!first.x.includes('夜雨落在旧桥上') || !first.x.includes('Night rain 
 const last = parsed.cues[7];
 if (last.s !== 17.6 || last.e !== 20) throw new Error('last cue timing wrong: ' + JSON.stringify(last));
 
-const essayHtml = fs.readFileSync(essayPath, 'utf8');
 const marker = '/* ── Benchmark hydration from sanitized ./data/benchmark-results.json ── */';
 const idx = essayHtml.indexOf(marker);
 if (idx < 0) throw new Error('benchmark hydration marker not found');
@@ -639,21 +920,20 @@ if (drift.includes('99') || drift.includes('88')) {
 }
 console.log('NODE_RUNTIME_OK');
 """
-        with tempfile.TemporaryDirectory() as tmp:
-            script_path = Path(tmp) / "smoke.js"
-            script_path.write_text(script, encoding="utf-8")
-            result = subprocess.run(
-                [node, str(script_path), str(DEMO), str(ESSAY)],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            self.assertEqual(
-                result.returncode,
-                0,
-                "Node runtime smoke check failed:\nSTDOUT: %s\nSTDERR: %s" % (result.stdout, result.stderr),
-            )
-            self.assertIn("NODE_RUNTIME_OK", result.stdout)
+        )
+        result = subprocess.run(
+            [node, "-"],
+            input=script,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            "Node runtime smoke check failed:\nSTDOUT: %s\nSTDERR: %s" % (result.stdout, result.stderr),
+        )
+        self.assertIn("NODE_RUNTIME_OK", result.stdout)
 
 
 if __name__ == "__main__":
