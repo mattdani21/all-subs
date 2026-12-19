@@ -107,6 +107,16 @@ class MediaHygieneTest(unittest.TestCase):
         self.assertIn("palettegen", self.recorder_src)
         self.assertIn("flex-direction: column", self.recorder_src)
 
+    def test_recorder_matches_gate_math_and_mad_definition(self):
+        # Speech-rate gate in engine/captions.py: dur >= 10 and cps < 1.2
+        # (plus dur >= 6 and cps < 0.8); 4.0 chars/s is not a real threshold.
+        self.assertIn("median abs deviation", self.recorder_src)
+        self.assertNotIn("mean abs deviation", self.recorder_src)
+        self.assertNotIn("4.0 chars/s", self.recorder_src)
+        self.assertNotIn("0.6 < 4.0", self.recorder_src)
+        self.assertIn("threshold 1.2 chars/s", self.recorder_src)
+        self.assertIn("1.2 chars/s", self.recorder_src)
+
     # ------------------------------------------------------------------ README
     def test_readme_positioning_above_the_fold(self):
         hook = "Why transcribe a two-hour film when the subtitles already exist"

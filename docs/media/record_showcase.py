@@ -382,7 +382,7 @@ def beat_4_html() -> str:
         <div class="hallucination">“Thank you for watching”</div>
         <div class="gate-metric-row">
           <div><span class="big-num bad">0.6</span><span class="big-comp"> chars/s</span></div>
-          <div class="metric-note"><b>78% silent</b><span>threshold 4.0 chars/s · 0.6 &lt; 4.0</span></div>
+          <div class="metric-note"><b>78% silent</b><span>threshold 1.2 chars/s · 0.6 &lt; 1.2</span></div>
         </div>
         <div class="bars-viz">
           <div class="bar-row"><span>Speech rate</span><div class="meter"><i class="fill bad" id="b4-rate-fill"></i><i class="mark" style="left:80%"></i></div><b>0.6 chars/s</b></div>
@@ -391,7 +391,7 @@ def beat_4_html() -> str:
         <div class="evidence">
           <div><span class="ev-k">Candidate</span><span>00:14.5 → 00:18.5 “Thank you for watching”</span></div>
           <div><span class="ev-k">Audio probe</span><span>78% silent · rain and score only</span></div>
-          <div><span class="ev-k">Threshold</span><span>0.6 chars/s &lt; 4.0 chars/s → phantom cue</span></div>
+          <div><span class="ev-k">Threshold</span><span>0.6 chars/s &lt; 1.2 chars/s → phantom cue</span></div>
         </div>
         <div class="gate-verdict">Phantom cue dropped before overlay — quiet interval stays quiet. <b>≥96% silent chunks skip Whisper.</b></div>
       </div>
@@ -434,7 +434,7 @@ def beat_5_html() -> str:
         <div class="offset-side after"><span class="mlabel">CORRECTED</span><b>0.00 s</b><small>captions back in sync</small></div>
         <div class="sync-metrics">
           <div><b>11</b><small>matched lines</small></div>
-          <div><b>MAD 0.14 s</b><small>mean abs deviation</small></div>
+          <div><b>MAD 0.14 s</b><small>median abs deviation</small></div>
           <div><b>1-to-1</b><small>strict match</small></div>
         </div>
       </div>
@@ -748,7 +748,7 @@ mark { background: rgba(255,180,84,.26); color: #ffe3b5; border-radius: 3px; pad
 .bar-row b { font: 650 8.5px/1 ui-monospace, "SF Mono", Menlo, monospace; color: #cbd5e3; text-align: right; white-space: nowrap; }
 .meter { position: relative; height: 10px; border-radius: 999px; background: rgba(255,255,255,.09); }
 .meter .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; width: 15%; }
-.meter .fill.bad { background: linear-gradient(90deg, rgba(255,110,110,.45), #ff7a7a); }
+.meter .fill.bad { background: linear-gradient(90deg, rgba(255,110,110,.45), #ff7a7a); width: 40%; }
 .meter .fill.gray { background: rgba(160,180,200,.42); width: 78%; }
 .meter .mark { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #6ee7a8; box-shadow: 0 0 0 2px rgba(110,231,168,.16); }
 .meter .zone { position: absolute; top: -2px; bottom: -2px; left: 96%; width: 4%; border-radius: 3px; background: rgba(110,231,168,.4); }
@@ -920,7 +920,7 @@ JS = r"""
       const k2 = easeOut(clamp((t - 0.55) / 1.1, 0, 1));
       const rate = document.getElementById('b4-rate-fill');
       const silence = document.getElementById('b4-silence-fill');
-      if (rate) rate.style.width = (3 + 12 * k2).toFixed(1) + '%';
+      if (rate) rate.style.width = (6 + 34 * k2).toFixed(1) + '%';
       if (silence) silence.style.width = (12 + 66 * k2).toFixed(1) + '%';
     } else if (beat === 5) {
       const k = easeInOut(clamp((t - 0.7) / 0.95, 0, 1));
