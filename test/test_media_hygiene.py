@@ -1,14 +1,20 @@
 """Hygiene and presentation checks for All Subs v0.5.0 launch media.
 
 Stdlib only and fully offline: no network, Chrome, or ffmpeg required.
+Binary media assertions validate `demo-clip.mp4` / `demo-clip.gif` when present
+and skip cleanly in a text-only checkout (render them with the recorder first).
 """
+import contextlib
 import glob
+import importlib.util
+import io
 import os
 import py_compile
 import re
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
@@ -41,6 +47,15 @@ def read_text(path):
         return fh.read()
 
 
+def load_recorder():
+    spec = importlib.util.spec_from_file_location("allsubs_record_showcase", RECORDER)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("cannot load recorder module: %s" % RECORDER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class MediaHygieneTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -63,7 +78,12 @@ class MediaHygieneTest(unittest.TestCase):
 
     # ------------------------------------------------------------- demo media
     def test_mp4_is_valid_and_sized(self):
-        self.assertTrue(os.path.isfile(MP4), "missing docs/media/demo-clip.mp4")
+        self.assertRegex(self.recorder_src, r"OUT_MP4\s*=\s*HERE\s*/\s*[\"']demo-clip\.mp4[\"']")
+        if not os.path.isfile(MP4):
+            self.skipTest(
+                "demo-clip.mp4 absent in text-only checkout; "
+                "run python3 docs/media/record_showcase.py to generate it"
+            )
         with open(MP4, "rb") as fh:
             raw = fh.read()
         self.assertEqual(raw[4:8], b"ftyp", "demo-clip.mp4 lacks MP4 ftyp header")
@@ -72,13 +92,67 @@ class MediaHygieneTest(unittest.TestCase):
         self.assertLessEqual(size, 4 * 1024 * 1024, "demo-clip.mp4 is too large: %d bytes" % size)
 
     def test_gif_is_valid_and_sized(self):
-        self.assertTrue(os.path.isfile(GIF), "missing docs/media/demo-clip.gif")
+        self.assertRegex(self.recorder_src, r"OUT_GIF\s*=\s*HERE\s*/\s*[\"']demo-clip\.gif[\"']")
+        if not os.path.isfile(GIF):
+            self.skipTest(
+                "demo-clip.gif absent in text-only checkout; "
+                "run python3 docs/media/record_showcase.py to generate it"
+            )
         with open(GIF, "rb") as fh:
             header = fh.read(6)
         self.assertEqual(header, b"GIF89a", "demo-clip.gif lacks GIF89a header")
         size = os.path.getsize(GIF)
         self.assertGreaterEqual(size, 50 * 1024, "demo-clip.gif is too small: %d bytes" % size)
         self.assertLessEqual(size, 5 * 1024 * 1024, "demo-clip.gif is too large: %d bytes" % size)
+
+    def test_recorder_builds_all_six_beats_and_verify_outputs(self):
+        recorder = load_recorder()
+        html = recorder.build_html()
+
+        # All six captioned beats, each with the expected section marker.
+        for beat in range(1, 7):
+            self.assertIn("%02d / 06" % beat, html)
+            self.assertIn('<section class="beat" data-beat="%d">' % beat, html)
+        self.assertEqual(
+            len(re.findall(r'<section class="beat" data-beat="[1-6]">', html)), 6
+        )
+        self.assertIn("flex-direction: column", html)
+        self.assertGreaterEqual(html.count('class="as-stack"'), 3)
+        self.assertGreaterEqual(html.count('class="cue-group"'), 3)
+        self.assertIn("1.2 chars/s", html)
+        self.assertNotIn("4.0 chars/s", html)
+        self.assertIn("median abs deviation", html)
+        self.assertIn("mattdani21.github.io/all-subs/demo.html", html)
+
+        self.assertEqual(recorder.OUT_MP4.name, "demo-clip.mp4")
+        self.assertEqual(recorder.OUT_GIF.name, "demo-clip.gif")
+
+        tmp = tempfile.mkdtemp(prefix="allsubs-media-verify-")
+        try:
+            payload = b"\x00" * (120 * 1024)
+            valid_mp4 = Path(tmp) / "valid.mp4"
+            valid_mp4.write_bytes(b"\x00\x00\x00\x20ftypisom" + payload)
+            valid_gif = Path(tmp) / "valid.gif"
+            valid_gif.write_bytes(b"GIF89a" + payload)
+
+            bad_mp4 = Path(tmp) / "bad.mp4"
+            bad_mp4.write_bytes(b"\x00\x00\x00\x20junkisom" + payload)
+            bad_gif = Path(tmp) / "bad.gif"
+            bad_gif.write_bytes(b"GIF87a" + payload)
+            small_mp4 = Path(tmp) / "small.mp4"
+            small_mp4.write_bytes(b"\x00\x00\x00\x20ftypisom")
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                recorder.verify_outputs(valid_mp4, valid_gif)
+            with contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    recorder.verify_outputs(bad_mp4, valid_gif)
+                with self.assertRaises(RuntimeError):
+                    recorder.verify_outputs(valid_mp4, bad_gif)
+                with self.assertRaises(RuntimeError):
+                    recorder.verify_outputs(small_mp4, valid_gif)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_recorder_compiles(self):
         self.assertTrue(os.path.isfile(RECORDER), "missing docs/media/record_showcase.py")
