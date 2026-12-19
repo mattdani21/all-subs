@@ -1,0 +1,278 @@
+{
+  "schema_version": "1.0",
+  "allsubs_version": "0.5.0",
+  "generated_at": "2026-12-19T15:17:33Z",
+  "mode": "measured-local-asr",
+  "hardware": {
+    "os": "Darwin 25.6.0",
+    "arch": "arm64",
+    "cpu_count": 10,
+    "ram_gb": 24.0,
+    "python": "3.9.6",
+    "ffmpeg": "ffmpeg 8.1.2",
+    "whisper_cli": "present",
+    "whisper_model_present": true
+  },
+  "methodology": "All five fixtures are rights-cleared synthetic fixtures (not commercial feature films) generated deterministically in an isolated temporary directory; no copyrighted media, credentials, external network requests or paid APIs are used. Default offline mode executes the real engine functions for WebVTT parsing, ad stripping, coverage and silence/confidence gates, one-to-one alignment and the real /align/undo endpoint, and is reproducible deterministically; with --live-asr, fixture 5 synthesizes a 12 s spoken English clip via macOS say + ffmpeg and runs real local whisper.cpp, which depends on the installed whisper-cli + model and records whether a local whisper_compat_shim was used on this machine. retrieve_median_ms is an in-memory parse + coverage-gate measurement with zero network, and the single 12 s clip asr_rtf includes local model load, so neither is directly comparable or linearly extrapolable to a 2-hour network-bound film; hardware and versions are measured on this machine and all paths are sanitized from the JSON.",
+  "summary": {
+    "total_fixtures": 5,
+    "passed": 5,
+    "negative_fixtures_total": 2,
+    "negative_false_accepts": 0,
+    "retrieve_median_ms": 4.516,
+    "asr_rtf": 0.6972
+  },
+  "fixtures": [
+    {
+      "fixture": "zh-en-clean-retrieve",
+      "title": "Clean 80-cue bilingual native track retrieved and gated",
+      "provenance": "rights-cleared synthetic 80-cue Mandarin/English WebVTT track generated deterministically in-process; no copyrighted media or network access",
+      "language_pair": "zh -> en",
+      "category": "positive",
+      "gate": "Route 1 · Coverage Gate (70–105%)",
+      "configuration": {
+        "track_span_s": [
+          60,
+          6600
+        ],
+        "film_duration_s": 6960,
+        "cue_count": 80,
+        "retrieval_route": "native/library WebVTT -> parse_vtt -> strip_ads -> accept -> split_display",
+        "serialization": "compact UTF-8 JSON cue stream + gzip level 9 (mtime=0)",
+        "latency_runs": 7,
+        "network_calls": 0,
+        "api_cost_usd": 0.0
+      },
+      "expected_outcome": "ACCEPT",
+      "observed_decision": "ACCEPT",
+      "passed": true,
+      "counterexample_note": "Baseline: a rights-cleared Mandarin/English WebVTT covering 60–6600 s of a 6960 s film passes the 70–105% coverage gate with zero alignment work and zero API spend; the 80-cue JSON stream shrinks from 10177 to 2148 gzip bytes.",
+      "measurements": {
+        "latency_ms": 4.516,
+        "alignment_error_s": null,
+        "drift_scale": null,
+        "cues_in": 80,
+        "cues_out": 80,
+        "false_accepts": 0,
+        "estimated_cost_usd": 0.0,
+        "raw_bytes": 10177,
+        "gzip_bytes": 2148,
+        "gzip_reduction_pct": 78.9,
+        "gate_reason": "covers 1-110 of 116 min",
+        "retrieval_route": "native"
+      }
+    },
+    {
+      "fixture": "wrong-cut-overrun-negative",
+      "title": "Wrong-cut 138-min track rejected by duration-plausibility gate",
+      "provenance": "rights-cleared synthetic 138-min wrong-cut WebVTT generated deterministically in-process with two Wyzie ad lines; no copyrighted media or network access",
+      "language_pair": "en -> en",
+      "category": "negative",
+      "gate": "Gate 1 · Duration-Plausibility Coverage Gate",
+      "configuration": {
+        "film_duration_s": 6960,
+        "candidate_track_end_s": 8280,
+        "candidate_runtime_s": 8280,
+        "runtime_ratio_pct": 119,
+        "cue_count": 80,
+        "ad_lines_injected": 2,
+        "gate_function": "providers.accept(cues, 6960)",
+        "network_calls": 0,
+        "api_cost_usd": 0.0
+      },
+      "expected_outcome": "REJECT",
+      "observed_decision": "REJECT",
+      "passed": true,
+      "counterexample_note": "Concrete Gate 1 counterexample: a 138-minute wrong-cut track (119% of the 116-minute film) has its Wyzie ad lines stripped, yet still runs 22 min past the film, so accept() rejects it before any cue is trusted or sent to translation.",
+      "measurements": {
+        "latency_ms": 1.65,
+        "alignment_error_s": null,
+        "drift_scale": null,
+        "cues_in": 82,
+        "cues_out": 0,
+        "false_accepts": 0,
+        "estimated_cost_usd": 0.0,
+        "gate_reason": "runs 22 min past the film",
+        "ads_removed": 2,
+        "cues_after_ads": 80,
+        "ad_patterns_removed": [
+          "wyzie",
+          "free plan",
+          "sub.wyzie.io"
+        ],
+        "injected_ad_count": 2
+      }
+    },
+    {
+      "fixture": "rain-silence-hallucination-negative",
+      "title": "Silence, confidence, speech-rate and artifact gates reject four hallucinations",
+      "provenance": "rights-cleared synthetic 24 s 16 kHz mono WAV (stdlib wave) with six deterministic candidate ASR segments; no copyrighted media or network access",
+      "language_pair": "zh -> en",
+      "category": "negative",
+      "gate": "Gate 2 · Silence & Speech-Rate Hallucination Gate",
+      "configuration": {
+        "audio_seconds": 24,
+        "sample_rate_hz": 16000,
+        "expected_onset_s": 16.0,
+        "candidate_segments": 6,
+        "hallucination_segments": 4,
+        "genuine_segments": 2,
+        "silence_db": -45,
+        "silence_min_dur_s": 4.0,
+        "filter_language": "zh",
+        "network_calls": 0,
+        "api_cost_usd": 0.0
+      },
+      "expected_outcome": "REJECT_HALLUCINATIONS",
+      "observed_decision": "REJECT_HALLUCINATIONS",
+      "passed": true,
+      "counterexample_note": "Concrete Gate 2 counterexamples: \"Thank you for watching\" sits over 16 s of silence; \"see you\" lasts 14 s at 0.5 chars/s; a 0.22-confidence line fails the confidence floor; and \"中文字幕志愿者\" hits the artifact list for Chinese. Only the two genuine speech cues survive and the 0.35 s lead-in snaps to the 16.00 s tone onset.",
+      "measurements": {
+        "latency_ms": 119.78,
+        "alignment_error_s": 0.0,
+        "drift_scale": null,
+        "cues_in": 6,
+        "cues_out": 2,
+        "false_accepts": 0,
+        "estimated_cost_usd": 0.0,
+        "silence_intervals_s": [
+          [
+            0.0,
+            16.0
+          ]
+        ],
+        "is_mostly_silent": false,
+        "expected_onset_s": 16.0,
+        "snapped_start_s": 16.0,
+        "onset_snap_ms": 350.0,
+        "surviving_srcs": [
+          "我们得在天亮前赶到河边",
+          "船已经靠岸了，大家快上船"
+        ],
+        "hallucinations_dropped": 4
+      }
+    },
+    {
+      "fixture": "pal-ntsc-drift-sync",
+      "title": "PAL/NTSC 1.0427x drift + 1.80 s offset recovered one-to-one with jitter",
+      "provenance": "rights-cleared synthetic 15-cue English/Chinese alignment fixture generated deterministically in-process; no copyrighted media or network access",
+      "language_pair": "en / zh",
+      "category": "drift",
+      "gate": "Gate 4 · 1-to-1 Two-Parameter Drift Sync (t' = α·t + Δ)",
+      "configuration": {
+        "injected_offset_s": 1.8,
+        "injected_scale": 1.0427,
+        "jitter_pattern_s": [
+          0.04,
+          -0.05,
+          0.03,
+          -0.02,
+          0.06
+        ],
+        "jitter_max_abs_s": 0.06,
+        "window_s": 60.0,
+        "sample_windows": 3,
+        "cue_count": 15,
+        "duplicate_distractors": 3,
+        "matching": "captions._match_pairs greedy one-to-one on Latin word shingles",
+        "fit": "captions.fit_alignment Theil-Sen median slope + median offset",
+        "undo": "real HTTP POST /api/jobs/{id}/align/undo on ephemeral 127.0.0.1 server with isolated temp token/HOME",
+        "network_calls": 0,
+        "loopback_http_calls": 1,
+        "api_cost_usd": 0.0
+      },
+      "expected_outcome": "ALIGN_DRIFT",
+      "observed_decision": "ALIGN_DRIFT",
+      "passed": true,
+      "counterexample_note": "Concrete Gate 4 counterexample: a PAL/NTSC 1.0427x speed drift plus +1.80 s offset with bounded ±0.08 s observation jitter is recovered from 15 one-to-one recognisable cue matches across three sample windows while 3 repeated-phrase distractors are ignored; the real HTTP /align/undo endpoint restores exact pre-sync timestamps.",
+      "measurements": {
+        "latency_ms": 0.338,
+        "alignment_error_s": 0.03,
+        "drift_scale": 1.0427,
+        "offset_s": 1.83,
+        "cues_in": 15,
+        "cues_out": 15,
+        "false_accepts": 0,
+        "estimated_cost_usd": 0.0,
+        "pairs_matched": 15,
+        "unique_cues_matched": 15,
+        "windows_matched": 3,
+        "duplicate_distractors": 3,
+        "distractor_matches": 0,
+        "observed_observations": 18,
+        "offset_error_s": 0.03,
+        "scale_error": 0.0,
+        "undo_endpoint_http_status": 200,
+        "undo_endpoint_ok": true,
+        "undo_endpoint_error": null,
+        "roundtrip_restore_exact": true,
+        "aligned_vs_injected_max_error_s": 0.03,
+        "aligned_vs_observed_max_error_s": 0.08
+      }
+    },
+    {
+      "fixture": "en-retrieval-miss-asr",
+      "title": "Retrieval miss: Cloud 402 failover to measured local Whisper",
+      "provenance": "rights-cleared synthetic 12 s spoken English WAV synthesized locally with macOS say + ffmpeg; transcription executed by real local whisper-cli with no network access",
+      "language_pair": "en -> en",
+      "category": "fallback",
+      "gate": "Gate 3 · Retrieval Miss → Local Whisper / Cloud 402 Failover",
+      "configuration": {
+        "clip_seconds": 12.0,
+        "sample_rate_hz": 16000,
+        "audio_source": "macOS say + ffmpeg 16 kHz mono WAV (12 s, 0.5 s lead-in)",
+        "live_whisper_used": true,
+        "live_asr_requested": true,
+        "live_asr_unavailable_reason": null,
+        "offline_simulation": false,
+        "whisper_model_basename": "ggml-large-v3-turbo.bin",
+        "whisper_compat_shim": true,
+        "cloud_failover": "simulated HTTP 402 (no network)",
+        "network_calls": 0,
+        "api_cost_usd": 0.0
+      },
+      "expected_outcome": "FALLBACK_ASR",
+      "observed_decision": "FALLBACK_ASR",
+      "passed": true,
+      "counterexample_note": "Concrete Gate 3 counterexample: no existing English subtitle track is retrievable, and the cloud-ASR rung returns HTTP 402 (simulated, no network); the engine falls back to local Whisper on a 12 s spoken clip and reports measured latency and RTF.",
+      "measurements": {
+        "latency_ms": 8366.6,
+        "alignment_error_s": null,
+        "drift_scale": null,
+        "cues_in": 1,
+        "cues_out": 1,
+        "false_accepts": 0,
+        "estimated_cost_usd": 0.0,
+        "live_whisper_used": true,
+        "clip_seconds": 12.0,
+        "asr_latency_ms": 8366.6,
+        "asr_rtf": 0.6972,
+        "retrieve_latency_ms_ref": 4.516,
+        "pipeline_latency_ms": 200.6,
+        "raw_segments": 1,
+        "detected_lang": "en",
+        "transcript_excerpt": "The harbor bell struck three times before the ferry crossed the river in the rain.",
+        "keyword_hits": 6,
+        "silence_intervals_s": [
+          [
+            4.016,
+            12.0
+          ]
+        ],
+        "is_mostly_silent": false,
+        "chunk_count": 1,
+        "cloud_402_simulated": true,
+        "cloud_402_error": "OpenRouter HTTP 402: {\"error\":{\"message\":\"Insufficient credits\",\"code\":402}}",
+        "whisper_compat_shim": true,
+        "live_asr_error": null
+      }
+    }
+  ],
+  "failures_and_limits": [
+    "Same-length wrong-film tracks pass the coverage gate: a 116-minute subtitle track from a different film matches the runtime, so timing checks cannot prove film identity. Use the library/IMDb binding plus Check sync transcript review.",
+    "Cross-language Check sync intentionally abstains: alignment matches recognised speech against cue text, so translated subtitles in another language produce too few one-to-one pairs and the engine leaves timings untouched instead of guessing.",
+    "DRM-protected streaming media (Netflix, Prime Video, Disney+) is out of scope: the engine does not decrypt protected streams or caption feeds.",
+    "The browser overlay cannot attach to a bare <video> element in native fullscreen (container fullscreen only), so some player pages still need their own subtitle track.",
+    "All five fixtures are rights-cleared synthetic fixtures, not commercial feature films. The in-memory retrieve_median_ms (parse + coverage gate, zero network) and the single 12 s clip asr_rtf (includes local model load) are not directly comparable or linearly extrapolable to a 2-hour network-bound film. Default offline results are reproducible; --live-asr depends on local whisper-cli + model and records whisper_compat_shim when a local dylib compatibility symlink was needed on this machine."
+  ]
+}
