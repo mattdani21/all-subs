@@ -278,6 +278,8 @@ class BenchmarkContractTests(unittest.TestCase):
         self.assertEqual(m["false_accepts"], 0)
         self.assertEqual(m["undo_endpoint_http_status"], 200)
         self.assertTrue(m["undo_endpoint_ok"])
+        self.assertIn(m["undo_endpoint_transport"],
+                      ("loopback-http", "in-process-memory-socket"))
         self.assertTrue(m["roundtrip_restore_exact"])
         self.assertEqual(m["estimated_cost_usd"], 0.0)
         self.assertEqual(item["configuration"].get("injected_offset_s"), 1.80)
@@ -544,6 +546,29 @@ class BenchmarkContractTests(unittest.TestCase):
                              fresh[name]["expected_outcome"], name)
             self.assertEqual(item["observed_decision"],
                              fresh[name]["observed_decision"], name)
+
+    def test_18_fixture4_undo_works_when_sockets_are_denied(self):
+        def denied_sockets(*args, **kwargs):
+            raise PermissionError("sandbox denies network")
+
+        def forbidden_connect(*args, **kwargs):
+            raise AssertionError("socket used during in-process handler fallback")
+
+        with mock.patch.object(benchmark.server, "AllSubsHTTPServer",
+                               side_effect=denied_sockets), \
+             mock.patch.object(socket.socket, "connect", forbidden_connect):
+            report = benchmark.run_benchmark(live_asr=False)
+        self.assertTrue(all(f["passed"] for f in report["fixtures"]))
+        self.assertEqual(report["summary"]["negative_false_accepts"], 0)
+        item = _fixture(report, "pal-ntsc-drift-sync")
+        m = item["measurements"]
+        self.assertEqual(m["undo_endpoint_http_status"], 200)
+        self.assertTrue(m["undo_endpoint_ok"])
+        self.assertEqual(m["undo_endpoint_transport"], "in-process-memory-socket")
+        self.assertTrue(m["roundtrip_restore_exact"])
+        self.assertEqual(m["distractor_matches"], 0)
+        self.assertEqual(m["false_accepts"], 0)
+        self.assertEqual(benchmark.validate_report(report), [])
 
 
 if __name__ == "__main__":

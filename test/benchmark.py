@@ -15,6 +15,7 @@ import contextlib
 import datetime
 import gzip
 import http.client
+import io
 import json
 import math
 import os
@@ -589,9 +590,51 @@ def _fixture3_silence_hallucinations(workdir):
     }
 
 
+class _KeepOpenBytesIO(io.BytesIO):
+    """BytesIO whose close() is a no-op so handler cleanup leaves output readable."""
+
+    def close(self):
+        pass
+
+
+class _MemorySocket:
+    """Minimal socket stand-in for in-process BaseHTTPRequestHandler dispatch.
+
+    Used only when a socket-denied offline sandbox blocks AllSubsHTTPServer.
+    """
+
+    def __init__(self, raw_request):
+        self._in = io.BytesIO(raw_request)
+        self._out = _KeepOpenBytesIO()
+
+    def makefile(self, mode, *args, **kwargs):
+        return self._in if "r" in mode else self._out
+
+    def sendall(self, data):
+        self._out.write(data)
+
+    def close(self):
+        pass
+
+
+def _parse_raw_http_response(raw):
+    head, _sep, body = raw.partition(b"\r\n\r\n")
+    first_line = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+    match = re.match(r"^HTTP/[\d.]+\s+(\d+)", first_line)
+    status = int(match.group(1)) if match else None
+    payload = None
+    if body:
+        try:
+            payload = json.loads(body.decode("utf-8", "replace"))
+        except ValueError:
+            payload = {"raw": body.decode("utf-8", "replace")[:200]}
+    return status, payload
+
+
 def _exercise_align_undo_endpoint(job, expected_original, workdir):
-    """POST /api/jobs/{id}/align/undo against an ephemeral loopback server with
-    isolated temp HOME/token; proves the real handler restores exact timestamps."""
+    """POST /api/jobs/{id}/align/undo against an ephemeral loopback server (or,
+    when sockets are denied in an offline sandbox, the same raw HTTP/1.1 request
+    through the real server.Handler in-process) with isolated temp HOME/token."""
     prev_job = server.JOBS.get(job.id)
     server.JOBS[job.id] = job
     httpd = None
@@ -599,6 +642,7 @@ def _exercise_align_undo_endpoint(job, expected_original, workdir):
     status = None
     payload = None
     error = None
+    transport = None
     orig_home = os.environ.get("HOME")
     orig_token = os.environ.get("ALLSUBS_TOKEN")
     try:
@@ -606,32 +650,51 @@ def _exercise_align_undo_endpoint(job, expected_original, workdir):
         ephemeral_auth = secrets.token_hex(16)
         os.environ["ALLSUBS_TOKEN"] = ephemeral_auth
         server.AUTH_TOKEN = ephemeral_auth
-        httpd = server.AllSubsHTTPServer(("127.0.0.1", 0), server.Handler)
-        port = httpd.server_address[1]
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05},
-            daemon=True)
-        thread.start()
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         try:
-            body = b"{}"
-            headers = {
-                "Authorization": "Bearer " + ephemeral_auth,
-                "Content-Type": "application/json",
-                "Content-Length": str(len(body)),
-                "Host": "127.0.0.1:%d" % port,
-            }
-            conn.request("POST", "/api/jobs/%s/align/undo" % job.id,
-                         body=body, headers=headers)
-            resp = conn.getresponse()
-            raw = resp.read()
-            status = resp.status
+            httpd = server.AllSubsHTTPServer(("127.0.0.1", 0), server.Handler)
+        except (PermissionError, OSError):
+            httpd = None
+        if httpd is not None:
+            transport = "loopback-http"
+            port = httpd.server_address[1]
+            thread = threading.Thread(
+                target=httpd.serve_forever, kwargs={"poll_interval": 0.05},
+                daemon=True)
+            thread.start()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             try:
-                payload = json.loads(raw.decode("utf-8", "replace"))
-            except ValueError:
-                payload = {"raw": raw.decode("utf-8", "replace")[:200]}
-        finally:
-            conn.close()
+                body = b"{}"
+                headers = {
+                    "Authorization": "Bearer " + ephemeral_auth,
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(body)),
+                    "Host": "127.0.0.1:%d" % port,
+                }
+                conn.request("POST", "/api/jobs/%s/align/undo" % job.id,
+                             body=body, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+                status = resp.status
+                try:
+                    payload = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    payload = {"raw": raw.decode("utf-8", "replace")[:200]}
+            finally:
+                conn.close()
+        else:
+            transport = "in-process-memory-socket"
+            raw_req = (
+                "POST /api/jobs/%s/align/undo HTTP/1.1\r\n"
+                "Host: 127.0.0.1:8765\r\n"
+                "Authorization: Bearer %s\r\n"
+                "Content-Type: application/json\r\n"
+                "Content-Length: 2\r\n"
+                "\r\n"
+                "{}" % (job.id, ephemeral_auth)
+            ).encode("utf-8")
+            sock = _MemorySocket(raw_req)
+            server.Handler(sock, ("127.0.0.1", 0), None)
+            status, payload = _parse_raw_http_response(sock._out.getvalue())
     except Exception as exc:
         error = _sanitize_text(str(exc), (workdir,))
     finally:
@@ -658,7 +721,7 @@ def _exercise_align_undo_endpoint(job, expected_original, workdir):
           and restored == expected_original
           and job._pre_align_cues is None)
     return {"ok": bool(ok), "status": status, "error": error,
-            "payload": payload}
+            "payload": payload, "transport": transport}
 
 
 def _fixture4_drift_sync(workdir):
@@ -779,8 +842,9 @@ def _fixture4_drift_sync(workdir):
             "duplicate_distractors": 3,
             "matching": "captions._match_pairs greedy one-to-one on Latin word shingles",
             "fit": "captions.fit_alignment Theil-Sen median slope + median offset",
-            "undo": ("real HTTP POST /api/jobs/{id}/align/undo on ephemeral "
-                     "127.0.0.1 server with isolated temp token/HOME"),
+            "undo": ("real HTTP POST /api/jobs/{id}/align/undo via ephemeral "
+                     "127.0.0.1 server or in-process server.Handler memory-socket "
+                     "fallback when sockets are denied; isolated temp token/HOME"),
             "network_calls": 0,
             "loopback_http_calls": 1,
             "api_cost_usd": 0.0,
@@ -814,6 +878,7 @@ def _fixture4_drift_sync(workdir):
             "undo_endpoint_http_status": undo["status"],
             "undo_endpoint_ok": bool(undo["ok"]),
             "undo_endpoint_error": undo["error"],
+            "undo_endpoint_transport": undo["transport"],
             "roundtrip_restore_exact": bool(restored_ok),
             "aligned_vs_injected_max_error_s": round(aligned_vs_injected, 3),
             "aligned_vs_observed_max_error_s": round(aligned_vs_observed, 3),
