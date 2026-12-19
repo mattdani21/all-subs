@@ -20,6 +20,7 @@ import math
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -602,9 +603,9 @@ def _exercise_align_undo_endpoint(job, expected_original, workdir):
     orig_token = os.environ.get("ALLSUBS_TOKEN")
     try:
         os.environ["HOME"] = workdir
-        token = "bench-isolated-token"
-        os.environ["ALLSUBS_TOKEN"] = token
-        server.AUTH_TOKEN = token
+        ephemeral_auth = secrets.token_hex(16)
+        os.environ["ALLSUBS_TOKEN"] = ephemeral_auth
+        server.AUTH_TOKEN = ephemeral_auth
         httpd = server.AllSubsHTTPServer(("127.0.0.1", 0), server.Handler)
         port = httpd.server_address[1]
         thread = threading.Thread(
@@ -615,7 +616,7 @@ def _exercise_align_undo_endpoint(job, expected_original, workdir):
         try:
             body = b"{}"
             headers = {
-                "Authorization": "Bearer " + token,
+                "Authorization": "Bearer " + ephemeral_auth,
                 "Content-Type": "application/json",
                 "Content-Length": str(len(body)),
                 "Host": "127.0.0.1:%d" % port,
