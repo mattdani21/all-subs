@@ -1,38 +1,44 @@
 <div align="center">
 
-<img src="docs/social-card.png" alt="All Subs — Captions for the video nobody subtitled" width="100%">
+# All Subs
 
-<br><br>
+**Why transcribe a two-hour film when the subtitles already exist? The hard part is knowing when to trust them.**
 
 [![CI](https://github.com/mattdani21/all-subs/actions/workflows/ci.yml/badge.svg)](https://github.com/mattdani21/all-subs/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/mattdani21/all-subs?color=ffb454&label=release)](https://github.com/mattdani21/all-subs/releases/latest)
+[![Release v0.5.0](https://img.shields.io/badge/release-v0.5.0-ffb454.svg)](https://github.com/mattdani21/all-subs/releases/tag/v0.5.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-43d98b.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%2B%20Chrome%20MV3-232733.svg)](#quick-start-macos)
 [![Zero Python Deps](https://img.shields.io/badge/engine-stdlib%20Python-232733.svg)](#layout)
 
-**Subtitle recovery and AI captions for web video.**  
-Checks usable existing subtitles first (2–8 s, free) — only transcribes and translates when nothing usable exists.
+[Read the Engineering Essay](https://mattdani21.github.io/all-subs/essay.html) · [Try Interactive 4-Gates Demo](https://mattdani21.github.io/all-subs/demo.html) · [5-Fixture Benchmark](test/benchmark.py) · [Quick Start](#quick-start-macos) · [Security](#security--trust-boundary) · [Privacy](#what-leaves-your-machine)
 
-**[Try Interactive Browser Demo](https://mattdani21.github.io/all-subs/demo.html)** · **[Live Page](https://mattdani21.github.io/all-subs/)** · **[Quick Start](#quick-start-macos)** · **[10-Second Demo](#10-second-reproducible-demo)** · **[Security](#security--trust-boundary)** · **[Privacy](#what-leaves-your-machine)** · **[API](#api-local-engine)**
+<img src="docs/media/demo-clip.gif" alt="All Subs v0.5.0 18-second walkthrough: retrieval-first routing, dual-speaker bilingual overlay, searchable transcript, validation gates, and sync" width="100%">
+
+<sub>18-second walkthrough — illustrative Ink &amp; Rain simulation; measured benchmark and real extension below.</sub>
 
 </div>
 
 ---
 
-Built because a 116-minute Chinese film on bilibili.tv had no subtitle track and I wanted to watch it that night.
+**Retrieval-first subtitles for web video.** All Subs checks for an existing human-authored subtitle track first (2–8 s, free); it only transcribes and translates when nothing usable exists — or when you explicitly choose to. A Chrome MV3 extension renders the result in a Shadow DOM overlay, and a stdlib-only local engine handles retrieval, local `whisper.cpp`, translation, and sync.
 
-<p align="center">
-  <img src="docs/hero.png" alt="All Subs rendering a retrieved subtitle track over Shadow (2018)" width="100%">
-  <br>
-  <sub>A retrieved subtitle track rendered live over <em>Shadow</em> (2018) via the Shadow DOM overlay.</sub>
-</p>
+Built because a 116-minute Chinese film on bilibili.tv had no subtitle track and I wanted to watch it that night.
 
 ## What's new in v0.5.0
 
-- **Interactive browser demo + reproducible local proof** — try the overlay, searchable transcript, local `.srt`/`.vtt` drop, and the **4 Gates Failure Lab** at [docs/demo.html](https://mattdani21.github.io/all-subs/demo.html); verify the engine end-to-end locally in ten seconds with `./allsubs demo` (`./allsubs demo --check` runs in CI).
-- **Hardened local trust boundary** — loopback-only engine with a 48-hex-character Bearer token paired via `/pair` or `./allsubs token`, strict `Host`/`Origin`/`Content-Type` validation, extension-only CORS echo (never `*`), a content-script endpoint allowlist, extension-only Cloud consent, and a tested strict zero-network offline guarantee.
-- **Best-in-the-game subtitle UX** — overlapping dual-cue cinema overlay, 3 visual themes + size/position sliders + `Alt+Shift+C` toggle, searchable click-to-seek Transcript Drawer, instant drag-and-drop local `.srt`/`.vtt` import, manual Title/IMDb override search, 2-parameter PAL/NTSC drift sync + Undo Sync, post-hoc Refine & Cancel controls, and automatic SPA navigation reset.
-- **Production packaging & ops** — macOS LaunchAgent via `./allsubs service install`, Homebrew formula [`packaging/allsubs.rb`](packaging/allsubs.rb), atomic `.part` model download + verification, `./allsubs caption <file>` creator CLI, LRU media cache eviction, SSE live progress stream, and a complete Chrome Web Store submission kit ([`CHROMEWEBSTORE.md`](CHROMEWEBSTORE.md) + `docs/store/`).
+- **Evidence in one tab** — the [Interactive 4-Gates Demo](https://mattdani21.github.io/all-subs/demo.html) runs completely in one tab (no install, no engine, no network); the [Engineering Essay](https://mattdani21.github.io/all-subs/essay.html) explains each validation gate through a concrete counterexample; and the [5-fixture benchmark](test/benchmark.py) makes the retrieval-vs-transcription trade-off reproducible.
+- **Engine-free local `.srt`/`.vtt` drop** — drag a subtitle file onto the browser playground or extension panel to get bilingual overlays, searchable transcript seek, and timing nudge with no local server at all.
+- **Hardened local trust boundary** — loopback-only engine, 48-hex-character Bearer token paired via `/pair` or `./allsubs token`, strict `Host`/`Origin`/`Content-Type` validation, extension-only CORS echo (never `*`), content-script endpoint allowlist, extension-only Cloud consent, and a tested zero-network offline guarantee.
+- **Bilingual subtitle UX** — overlapping dual-speaker cue stacks, 3 visual themes with size/position sliders (`Alt+Shift+C` toggle), searchable click-to-seek Transcript Drawer, drag-and-drop `.srt`/`.vtt` import, manual Title/IMDb override, two-parameter PAL/NTSC sync + Undo Sync, Refine/Cancel, automatic SPA navigation reset, and bilingual `.vtt`/`.srt` export.
+- **Operational packaging** — macOS LaunchAgent via `./allsubs service install`, Homebrew formula [`packaging/allsubs.rb`](packaging/allsubs.rb), atomic `.part` model download + verification, LRU media cache eviction, SSE progress stream, `./allsubs caption <file>` creator CLI, and a Chrome Web Store submission kit ([`CHROMEWEBSTORE.md`](CHROMEWEBSTORE.md) + `docs/store/`).
+
+## Simulated vs. Measured vs. Real Extension
+
+| Surface | What it is | What it proves — and what it does not |
+|---|---|---|
+| **Simulated** — [`docs/demo.html`](https://mattdani21.github.io/all-subs/demo.html) | Zero-install browser playground with a procedural `Ink & Rain` cinema canvas, real Shadow DOM overlay logic, local `.srt`/`.vtt` parsing, and the 4 Gates Failure Lab | Lets anyone inspect the overlay, transcript, style presets and gate counterexamples in one tab. It does **not** run Whisper/ASR or call the local engine. |
+| **Measured** — [`test/benchmark.py`](test/benchmark.py) + [`docs/data/benchmark-results.json`](docs/data/benchmark-results.json) | Reproducible 5-fixture benchmark run against the real local engine on recorded hardware | Records fixture provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures. Numbers are environment-specific measurements, not forecasts. |
+| **Real extension** — [`extension/`](extension/) + `./allsubs start` | Chrome MV3 extension paired with the local engine on your Mac | Handles real web video, retrieval, local Whisper, opt-in Cloud, pairing, transcript seek, timing nudge and `.srt`/`.vtt` export. Install is still terminal-first and unpacked until store packaging ships. |
 
 ## Architecture — retrieve first, then the AI mode you choose
 
@@ -57,7 +63,24 @@ Local `.srt`/`.vtt` import bypasses retrieval and AI entirely: the file is parse
   <img src="docs/media/gates-card.png" alt="All Subs four engineering gates" width="100%">
 </p>
 
-The overlay badge always shows which route answered (*YouTube subs*, *official subs*, *library subs*, *cloud subs*, or *AI subs*), and **Use AI instead** lets you override any retrieved track for that video without changing your defaults. The [Interactive Browser Demo](https://mattdani21.github.io/all-subs/demo.html) includes a 4 Gates Failure Lab so you can see each failure mode and the gate that catches it.
+Models are the easy part. A subtitle router is gates, not if-statements. Every cue passes four checks before it can reach the overlay:
+
+1. **Coverage gate (70–105% of runtime)** — a matching title can still return subtitles from another cut. In testing, a library track ran 138 minutes for a 116-minute film: +22 minutes past the credits, 119% > 105%, rejected before a single cue was shown.
+2. **Silence & speech-rate gate** — left alone on rain and score, Whisper invented `"Thank you for watching"` across 30-second stretches. Chunks that are ≥96% silent skip Whisper entirely, and segments below the speech-rate gate (1.2 chars/s on ≥10 s segments; 0.8 chars/s on ≥6 s) are dropped as phantom speech.
+3. **One-to-one sync & drift** — a wrong release isn't always a constant offset; PAL/NTSC runs at 1.0427×. **Check sync** samples three 30 s windows, fits `t' = scale·t + offset` with strict 1-to-1 line matching, and **Undo sync** restores exact pre-sync timestamps.
+4. **Cloud failover** — when opt-in Cloud mode hits a 402 mid-film, the session is preserved locally and resumes with This Mac Whisper instead of losing completed chunks.
+
+The overlay badge always shows which route answered (*YouTube subs*, *official subs*, *library subs*, *cloud subs*, or *AI subs*), and **Use AI instead** overrides any retrieved track for that video without changing defaults. Try each counterexample in the [Interactive 4-Gates Demo](https://mattdani21.github.io/all-subs/demo.html) or read the walkthrough in the [Engineering Essay](https://mattdani21.github.io/all-subs/essay.html).
+
+## Reproducible 5-fixture benchmark
+
+The repository ships a reproducible benchmark over five rights-cleared synthetic fixtures spanning languages, timing drift, incorrect candidates and retrieval failure: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `ja-en-retrieval-miss-asr`. Where feasible it compares retrieval-first routing against transcription-only, and records the fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures.
+
+```bash
+python3 test/benchmark.py --check
+```
+
+`--check` is non-interactive: it asserts zero incorrect accepts on the designated negative fixtures and fails if required fields are missing. Checked-in results live in [`docs/data/benchmark-results.json`](docs/data/benchmark-results.json) (hardware and methodology included); the narrative version is the [Engineering Essay](https://mattdani21.github.io/all-subs/essay.html). Treat all figures as measured data points on recorded hardware — not conversion forecasts.
 
 ## Speed, efficiency & cost
 
@@ -72,17 +95,6 @@ What keeps v0.5.0 fast, lean, and cheap:
 - **Zero idle browser CPU** — the overlay uses `ResizeObserver` + `requestVideoFrameCallback` *only* while playing with cues loaded (**0 FPS** when idle or paused), video discovery is event-driven via `MutationObserver`, and `/cues` streams with `gzip` (**91% smaller**: `121 KB → 10.6 KB`).
 - **Operational leanness** — SSE live progress at `/api/jobs/{id}/events`, LRU eviction for cached media, atomic `.part` model download with checksum/length verification, and a compact stdlib-only engine.
 
-## 10-second reproducible demo
-
-The repo ships a self-contained local fixture so you can verify the system without finding a video or configuring an API key:
-
-```bash
-./allsubs demo          # 10-second reproducible local fixture walkthrough
-./allsubs demo --check  # non-interactive assertions — used by CI
-```
-
-`./allsubs demo` exercises the local fixture end to end and reports each step; `--check` fails the process if any invariant regresses. Prefer no install at all? Open the [Interactive Browser Demo](https://mattdani21.github.io/all-subs/demo.html) to try the dual-cue overlay, searchable transcript, local `.srt`/`.vtt` import, and the 4 Gates Failure Lab in one page.
-
 ## Quick start (macOS)
 
 ```bash
@@ -94,6 +106,10 @@ cd all-subs
 ```
 
 > **Retrieval-first / Cloud-only fast install:** run `./allsubs setup --lite` to skip the 1.5 GB Whisper download until you need local transcription (`./allsubs model` pulls and verifies it later). A Homebrew formula is also provided at [`packaging/allsubs.rb`](packaging/allsubs.rb).
+
+### Engine-free `.srt`/`.vtt` drop
+
+**Just want bilingual overlays, searchable transcript seek, and timing nudge on local `.srt`/`.vtt` files?** Drop a file onto the extension panel or browser playground — no local server required. The file is parsed and rendered locally; nothing leaves your machine. You can try it immediately in the [browser playground](https://mattdani21.github.io/all-subs/demo.html) with zero install, or in the extension after loading it unpacked.
 
 Load the Chrome extension once:
 
@@ -109,6 +125,17 @@ Configure API keys in the extension's **Settings** page (saved locally to `~/.al
 - `OPENROUTER_API_KEY` — optional, enables opt-in **Cloud** mode
 
 Run `./allsubs doctor` (or `./allsubs doctor --json` for scripts) at any time to verify binaries, model, keys, token, and engine health.
+
+## 10-second reproducible demo
+
+The repo ships a self-contained local fixture so you can verify the system without finding a video or configuring an API key:
+
+```bash
+./allsubs demo          # 10-second reproducible local fixture walkthrough
+./allsubs demo --check  # non-interactive assertions — used by CI
+```
+
+`./allsubs demo` exercises the local fixture end to end and reports each step; `--check` fails the process if any invariant regresses. Prefer no install at all? Open the [Interactive Browser Demo](https://mattdani21.github.io/all-subs/demo.html) to try the dual-cue overlay, searchable transcript, local `.srt`/`.vtt` import, live style presets, and the 4 Gates Failure Lab in one page. For the formal evidence table, run `python3 test/benchmark.py --check`.
 
 ## Security & Trust Boundary
 
@@ -138,6 +165,8 @@ There is no hosted All Subs backend, no account, and no analytics. What leaves y
 | **This Mac (local ASR)** | Cue text only to DeepSeek (`api.deepseek.com`) | Audio, video & Whisper model |
 | **Cloud mode (opt-in)** | Compressed 32 kbps mono audio chunks to OpenRouter (`openrouter.ai`), only after explicit consent in the extension | Video |
 | **Offline mode (experimental)** | **Nothing** (outbound network calls are forbidden) | Everything |
+
+The zero-install browser playground makes no network requests and fetches no external media; it uses procedural canvas artwork and bundled data.
 
 ## Tested compatibility
 
@@ -221,6 +250,7 @@ All `/api/*` endpoints require `Authorization: Bearer <token>` (token from `./al
 - Library tracks occasionally come from a different cut; use **Check sync** + **Undo sync**, `±0.1s`/`±0.5s`, local `.srt`/`.vtt` import, or **Use AI instead**.
 - Cloud mode is opt-in and bills your OpenRouter account; offline mode is experimental and needs 16 GB+ RAM.
 - Alpha quality: unsigned local engine, unpacked extension until Chrome Web Store review (publication kit ready in [`CHROMEWEBSTORE.md`](CHROMEWEBSTORE.md)).
+- The 5-fixture benchmark is small and hardware-specific by design; it is evidence for the routing and gate logic, not a claim that every film or site is solved.
 
 ## Layout
 
@@ -234,11 +264,14 @@ engine/local_llm.py      experimental offline translation via llama.cpp
 engine/creator.py        creator CLI pipeline (transcribe -> translate -> review -> .srt)
 engine/server.py         stdlib ThreadingHTTPServer API, auth boundary, gzip, SSE, job runner, cache
 extension/               MV3 Chrome extension: dual-cue overlay, transcript, drag-drop import, options, popup
-docs/demo.html           interactive browser demo + 4 Gates Failure Lab
+docs/demo.html           interactive browser playground + 4 Gates Failure Lab
+docs/essay.html          engineering essay: methodology, gates, benchmark and failures
+docs/media/              walkthrough clip (demo-clip.mp4 / .gif) and derived media cards
 docs/store/              Chrome Web Store screenshots and promo tiles
-test/                    30+ unit, HTTP security, and Node overlay tests, local harness, Playwright e2e
+docs/data/               checked-in benchmark results and methodology
+test/                    unit, HTTP security, media hygiene and Node overlay tests; fixture demo; benchmark
 ```
 
 ## Licence
 
-MIT. The film in the screenshot is *Shadow* (2018), used only to demonstrate the tool.
+MIT. The 18-second showcase uses the synthetic *Ink & Rain* fixture; the real-film screenshot in project docs is *Shadow* (2018), used only to demonstrate the tool.
