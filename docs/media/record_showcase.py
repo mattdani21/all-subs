@@ -40,6 +40,11 @@ BEAT_STEP = 3.0
 TRANSITION_OFFSETS = [BEAT_STEP * i - XFADE for i in range(1, BEATS)]
 TOTAL_SECONDS = 18.0
 GIF_FPS = 10
+MIN_MEDIA_BYTES = 50 * 1024
+MP4_MAX_BYTES = 4 * 1024 * 1024
+GIF_MAX_BYTES = 3_500_000
+MIN_DURATION = 15.0
+MAX_DURATION = 25.0
 
 CHROME_CANDIDATES = [
     os.environ.get("CHROME", ""),
@@ -162,7 +167,7 @@ def beat_1_html() -> str:
       <div class="film b1-film">
         {ink_scene_svg("b1")}
         <div class="film-shade"></div>
-        <div class="frame-chip mono">bilibili.tv · 116-min feature · retrieved track</div>
+        <div class="frame-chip mono">INK &amp; RAIN · ILLUSTRATIVE SIMULATION</div>
         <div class="as-badge mono">LIBRARY SUBS</div>
         <div class="as-overlay">
           <div class="as-stack">
@@ -170,7 +175,7 @@ def beat_1_html() -> str:
           </div>
         </div>
       </div>
-      {player_controls("10:11", "1:56:00", 52.4)}
+      {player_controls("00:05", "00:36", 13.9)}
     </div>
     <aside class="card panel">
       <div class="p-head">
@@ -188,14 +193,14 @@ def beat_1_html() -> str:
         <div class="hero-metrics">
           <div><b>2.4 s</b><small>retrieval latency</small></div>
           <div><b>$0</b><small>model cost</small></div>
-          <div><b>1,072</b><small>human cues overlaid</small></div>
+          <div><b>14</b><small>human cues overlaid</small></div>
         </div>
       </div>
       <div class="trace">
         <div class="trace-row" data-step="0"><span class="tick">✓</span><span class="t-main"><b>Wikidata lookup</b><small>cleaned title + year</small></span><span class="t-meta mono">0.3 s</span></div>
-        <div class="trace-row" data-step="1"><span class="tick">✓</span><span class="t-main"><b>IMDb match</b><small>tt6864046 · Shadow (2018)</small></span><span class="t-meta mono">0.2 s</span></div>
+        <div class="trace-row" data-step="1"><span class="tick">✓</span><span class="t-main"><b>IMDb match</b><small>exact title + year match</small></span><span class="t-meta mono">0.2 s</span></div>
         <div class="trace-row" data-step="2"><span class="tick">✓</span><span class="t-main"><b>Wyzie fetch</b><small>zh → en human-authored track</small></span><span class="t-meta mono">0.9 s</span></div>
-        <div class="trace-row" data-step="3"><span class="tick">✓</span><span class="t-main"><b>Coverage gate</b><small>94.2% of runtime · 70–105% PASS</small></span><span class="t-meta ok mono">PASS</span></div>
+        <div class="trace-row" data-step="3"><span class="tick">✓</span><span class="t-main"><b>Parse + coverage gate</b><small>94.2% of runtime · 70–105% PASS</small></span><span class="t-meta ok mono">1.0 s</span></div>
       </div>
       <p class="note">Retrieval runs first. AI runs only when no usable track exists — or when you click <b>Use AI instead</b>.</p>
       <div class="panel-foot mono"><span>127.0.0.1:8765</span><span>Bearer token · loopback only</span></div>
@@ -412,7 +417,7 @@ def beat_5_html() -> str:
       <div class="film b5-film">
         {ink_scene_svg("b5")}
         <div class="film-shade"></div>
-        <div class="frame-chip mono">Ink &amp; Rain · 00:07.4 · sync check</div>
+        <div class="frame-chip mono">Ink &amp; Rain · 00:05.2 · sync check</div>
         <div class="as-badge mono">LIBRARY SUBS</div>
         <div class="sync-toast" id="b5-toast">+2.40 s lag → corrected</div>
         <div class="as-overlay">
@@ -421,7 +426,7 @@ def beat_5_html() -> str:
           </div>
         </div>
       </div>
-      {player_controls("00:07", "00:36", 20.5, "CC · EN")}
+      {player_controls("00:05", "00:36", 14.4, "CC · EN")}
     </div>
     <div class="card sync-card">
       <div class="sync-head">
@@ -534,6 +539,7 @@ p { margin: 0; }
 .beat-chip { flex: none; font: 800 12px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .08em; color: #140e06; background: #ffb454; padding: 8px 10px; border-radius: 8px; white-space: nowrap; }
 .banner-text { flex: 1; min-width: 0; font-size: 23px; font-weight: 720; letter-spacing: -.022em; color: #fff; white-space: nowrap; line-height: 1.15; }
 .banner-brand { flex: none; display: flex; align-items: center; gap: 8px; font: 700 10px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .12em; color: #9aa6b8; white-space: nowrap; }
+.sim-pill { flex: none; display: inline-flex; align-items: center; font: 700 8px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .08em; color: #ffd08a; background: rgba(255,180,84,.10); border: 1px solid rgba(255,180,84,.28); padding: 6px 8px; border-radius: 999px; white-space: nowrap; }
 .main { flex: 1; min-height: 0; overflow: hidden; }
 .beat { display: none; width: 100%; height: 100%; }
 .beat.active { display: block; }
@@ -604,9 +610,9 @@ p { margin: 0; }
 .gate-line b { color: #6ee7a8; font-weight: 750; font-size: 11.5px; }
 .gate-line .mono { margin-left: auto; color: #8b97a9; font-size: 9px; }
 .gate-meter { position: relative; height: 8px; border-radius: 999px; background: rgba(255,255,255,.10); overflow: visible; margin-top: 1px; }
-.gate-safe { position: absolute; top: 0; bottom: 0; left: 70%; width: 35%; border-radius: 3px; background: rgba(110,231,168,.17); border-left: 1px solid rgba(110,231,168,.4); border-right: 1px solid rgba(110,231,168,.4); }
-.gate-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 94.2%; border-radius: 999px; background: linear-gradient(90deg, #ff9f45, #ffb454); box-shadow: 0 0 12px rgba(255,180,84,.35); }
-.gate-mark { position: absolute; top: 50%; left: 94.2%; width: 12px; height: 12px; border-radius: 50%; background: #ffd08a; border: 2px solid #1b1208; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px rgba(255,180,84,.25); }
+.gate-safe { position: absolute; top: 0; bottom: 0; left: 56%; width: 28%; border-radius: 3px; background: rgba(110,231,168,.17); border-left: 1px solid rgba(110,231,168,.4); border-right: 1px solid rgba(110,231,168,.4); }
+.gate-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 75.36%; border-radius: 999px; background: linear-gradient(90deg, #ff9f45, #ffb454); box-shadow: 0 0 12px rgba(255,180,84,.35); }
+.gate-mark { position: absolute; top: 50%; left: 75.36%; width: 12px; height: 12px; border-radius: 50%; background: #ffd08a; border: 2px solid #1b1208; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px rgba(255,180,84,.25); }
 .hero-metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 3px; }
 .hero-metrics div { background: rgba(4,7,12,.42); border: 1px solid rgba(255,255,255,.07); border-radius: 9px; padding: 7px 8px; min-width: 0; }
 .hero-metrics b { display: block; font: 750 17px/1.1 ui-monospace, "SF Mono", Menlo, monospace; color: #ffd08a; letter-spacing: -.02em; white-space: nowrap; }
@@ -852,6 +858,7 @@ JS = r"""
   const segs = Array.from(document.querySelectorAll('.seg i'));
   const bannerText = document.getElementById('banner-text');
   const beatChip = document.getElementById('beat-chip');
+  const simPill = document.getElementById('sim-pill');
   const footRight = document.getElementById('foot-right');
   let currentBeat = 0;
 
@@ -865,6 +872,7 @@ JS = r"""
     const meta = META[String(beat)];
     bannerText.textContent = meta[1];
     beatChip.textContent = meta[0];
+    if (simPill) simPill.style.display = beat <= 5 ? '' : 'none';
     footRight.textContent = meta[2];
     beats.forEach((el) => el.classList.toggle('active', Number(el.dataset.beat) === beat));
     segs.forEach((el, idx) => {
@@ -884,10 +892,11 @@ JS = r"""
     if (beat === 1) {
       const k = easeOut(clamp(t / 1.35, 0, 1));
       const pct = 24 + (94.2 - 24) * k;
+      const scaled = (pct / 125) * 100;
       const fill = document.getElementById('b1-gate-fill');
       const mark = document.getElementById('b1-gate-mark');
-      if (fill) fill.style.width = pct.toFixed(1) + '%';
-      if (mark) mark.style.left = pct.toFixed(1) + '%';
+      if (fill) fill.style.width = scaled.toFixed(1) + '%';
+      if (mark) mark.style.left = scaled.toFixed(1) + '%';
       const rows = active.querySelectorAll('.trace-row');
       const hot = Math.floor((t * 1.35) % 4);
       rows.forEach((r, i) => r.classList.toggle('hot', i === hot));
@@ -1042,6 +1051,7 @@ def build_html() -> str:
   <div class="banner">
     <span class="beat-chip" id="beat-chip">01 / 06</span>
     <div class="banner-text" id="banner-text">1 · Retrieve existing human subtitles first — 2.4 s, $0</div>
+    <span class="sim-pill" id="sim-pill">ILLUSTRATIVE SIMULATION</span>
     <div class="banner-brand"><span class="mark">{logo(15)}</span><span>ALL SUBS</span></div>
   </div>
   <main class="main" id="main">
@@ -1152,6 +1162,8 @@ class WebSocket:
 class ChromeSession:
     def __init__(self, chrome: str, profile_dir: str, url: str):
         self.port = free_port()
+        self.ws = None
+        self.next_id = 0
         self.proc = subprocess.Popen(
             [
                 chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars",
@@ -1166,15 +1178,18 @@ class ChromeSession:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        ws_url = self._page_target()
-        self.ws = WebSocket(ws_url)
-        self.next_id = 0
-        self.call("Page.enable")
-        self.call("Runtime.enable")
-        self.call("Emulation.setDeviceMetricsOverride", {
-            "width": W, "height": H, "deviceScaleFactor": 1, "mobile": False,
-        })
-        self.goto(url)
+        try:
+            ws_url = self._page_target()
+            self.ws = WebSocket(ws_url)
+            self.call("Page.enable")
+            self.call("Runtime.enable")
+            self.call("Emulation.setDeviceMetricsOverride", {
+                "width": W, "height": H, "deviceScaleFactor": 1, "mobile": False,
+            })
+            self.goto(url)
+        except Exception:
+            self.close()
+            raise
 
     def _page_target(self) -> str:
         deadline = time.time() + 25
@@ -1195,6 +1210,8 @@ class ChromeSession:
         raise RuntimeError("Timed out waiting for headless Chrome")
 
     def call(self, method: str, params: dict | None = None) -> dict:
+        if self.ws is None:
+            raise RuntimeError("Chrome WebSocket is not connected")
         self.next_id += 1
         mid = self.next_id
         self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
@@ -1206,14 +1223,31 @@ class ChromeSession:
                 return message.get("result", {})
 
     def goto(self, url: str) -> None:
+        target_name = os.path.basename(urllib.parse.unquote(urllib.parse.urlparse(url).path))
         self.call("Page.navigate", {"url": url})
         deadline = time.time() + 25
+        state_expr = (
+            "(() => ({href: location.href, ready: document.readyState, "
+            "beats: document.querySelectorAll('.beat').length}))()"
+        )
         while time.time() < deadline:
-            ready = self.evaluate("document.readyState")
-            if ready == "complete":
-                return
+            try:
+                state = self.evaluate(state_expr)
+            except Exception:
+                state = None
+            if isinstance(state, dict):
+                href = state.get("href") or ""
+                href_path = urllib.parse.unquote(urllib.parse.urlparse(href).path)
+                if (
+                    href.startswith("file://")
+                    and target_name
+                    and os.path.basename(href_path) == target_name
+                    and state.get("ready") == "complete"
+                    and state.get("beats") == BEATS
+                ):
+                    return
             time.sleep(0.05)
-        raise RuntimeError("Timed out loading showcase HTML")
+        raise RuntimeError(f"Timed out loading showcase HTML from {url}")
 
     def evaluate(self, expression: str):
         result = self.call("Runtime.evaluate", {
@@ -1237,14 +1271,28 @@ class ChromeSession:
 
     def close(self) -> None:
         try:
-            self.call("Browser.close")
-        except Exception:
-            pass
-        try:
-            self.proc.terminate()
-            self.proc.wait(timeout=5)
-        except Exception:
-            self.proc.kill()
+            if getattr(self, "ws", None) is not None:
+                try:
+                    self.call("Browser.close")
+                except Exception:
+                    pass
+        finally:
+            proc = getattr(self, "proc", None)
+            if proc is not None:
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                try:
+                    if proc.poll() is None:
+                        proc.wait(timeout=2)
+                except Exception:
+                    pass
 
 
 def find_chrome() -> str:
@@ -1264,8 +1312,22 @@ def require_tool(name: str) -> str:
 def render_frames(html_path: Path, frames_dir: Path, chrome: str) -> None:
     frames_dir.mkdir(parents=True, exist_ok=True)
     profile = frames_dir.parent / "chrome-profile"
-    session = ChromeSession(chrome, str(profile), html_path.as_uri())
+    session = None
+    last_error = None
     try:
+        for attempt in range(1, 4):
+            shutil.rmtree(profile, ignore_errors=True)
+            try:
+                session = ChromeSession(chrome, str(profile), html_path.as_uri())
+                break
+            except Exception as exc:
+                last_error = exc
+                if attempt < 3:
+                    time.sleep(0.25 * attempt)
+        if session is None:
+            raise RuntimeError(
+                f"Failed to start headless Chrome after 3 attempts: {last_error}"
+            )
         for beat in range(1, BEATS + 1):
             # Layout validation at start, middle and end of each beat.
             for probe_t in (0.0, 1.5, 3.0):
@@ -1284,7 +1346,8 @@ def render_frames(html_path: Path, frames_dir: Path, chrome: str) -> None:
                 session.screenshot(frames_dir / f"b{beat}_{i:03d}.png")
             print(f"  beat {beat}/{BEATS}: {FRAMES_PER_BEAT} frames rendered")
     finally:
-        session.close()
+        if session is not None:
+            session.close()
 
 
 def encode_video(ffmpeg: str, frames_dir: Path, out_mp4: Path) -> None:
@@ -1316,8 +1379,10 @@ def encode_video(ffmpeg: str, frames_dir: Path, out_mp4: Path) -> None:
 
 
 def encode_gif(ffmpeg: str, mp4: Path, out_gif: Path) -> None:
-    # Try the richest compact palette first; drop colours only if needed to stay <= 3.5 MB.
+    # Try the richest compact palette first; drop colours only if needed to stay <= GIF_MAX_BYTES.
+    last_colors = None
     for colors in (48, 40, 32, 24):
+        last_colors = colors
         graph = (
             f"[0:v]fps={GIF_FPS},scale=960:540:flags=lanczos,split[s0][s1];"
             f"[s0]palettegen=max_colors={colors}:stats_mode=diff[p];"
@@ -1329,22 +1394,65 @@ def encode_gif(ffmpeg: str, mp4: Path, out_gif: Path) -> None:
             "-loop", "0", str(out_gif),
         ]
         subprocess.run(cmd, check=True)
-        if out_gif.stat().st_size <= int(3.5 * 1024 * 1024):
+        if out_gif.stat().st_size <= GIF_MAX_BYTES:
             return
-    raise RuntimeError("demo-clip.gif exceeds 3.5 MB even at 64 colours")
+    raise RuntimeError(
+        f"demo-clip.gif exceeds {GIF_MAX_BYTES} bytes even at {last_colors} colours"
+    )
 
 
-def verify_outputs(mp4: Path, gif: Path) -> None:
+def probe_media_duration(path: Path) -> float | None:
+    """Return container duration in seconds via ffprobe, or None if unavailable."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe, "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+            ],
+            capture_output=True, text=True, timeout=30,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        return None
+    try:
+        return float(lines[-1])
+    except ValueError:
+        return None
+
+
+def verify_duration(seconds: float) -> None:
+    if not (MIN_DURATION <= seconds <= MAX_DURATION):
+        raise RuntimeError(
+            f"media duration {seconds:.3f} s out of range "
+            f"({MIN_DURATION:.0f}-{MAX_DURATION:.0f} s)"
+        )
+
+
+def verify_outputs(mp4: Path, gif: Path, duration: float | None = None) -> None:
     mp4_size = mp4.stat().st_size
     gif_size = gif.stat().st_size
-    if not (50 * 1024 <= mp4_size <= 4 * 1024 * 1024):
+    if not (MIN_MEDIA_BYTES <= mp4_size <= MP4_MAX_BYTES):
         raise RuntimeError(f"demo-clip.mp4 size out of range: {mp4_size} bytes")
-    if not (50 * 1024 <= gif_size <= 5 * 1024 * 1024):
+    if not (MIN_MEDIA_BYTES <= gif_size <= GIF_MAX_BYTES):
         raise RuntimeError(f"demo-clip.gif size out of range: {gif_size} bytes")
     if mp4.read_bytes()[4:8] != b"ftyp":
         raise RuntimeError("demo-clip.mp4 lacks an MP4 ftyp header")
     if gif.read_bytes()[:6] != b"GIF89a":
         raise RuntimeError("demo-clip.gif lacks a GIF89a header")
+    if duration is not None:
+        verify_duration(duration)
+    else:
+        for media in (mp4, gif):
+            probed = probe_media_duration(media)
+            if probed is not None:
+                verify_duration(probed)
     print(f"  demo-clip.mp4: {mp4_size / 1024:.1f} KB")
     print(f"  demo-clip.gif: {gif_size / 1024:.1f} KB")
 

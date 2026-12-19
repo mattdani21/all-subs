@@ -1,12 +1,14 @@
 """Hygiene and presentation checks for All Subs v0.5.0 launch media.
 
 Stdlib only and fully offline: no network, Chrome, or ffmpeg required.
-Binary media assertions validate `demo-clip.mp4` / `demo-clip.gif` when present
-and skip cleanly in a text-only checkout (render them with the recorder first).
+Binary media validation runs strictly when `demo-clip.mp4` / `demo-clip.gif` are
+present or when ALLSUBS_REQUIRE_MEDIA=1; contract checks always run.
 """
+import ast
 import contextlib
 import glob
 import importlib.util
+import inspect
 import io
 import os
 import py_compile
@@ -15,6 +17,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
@@ -77,35 +80,7 @@ class MediaHygieneTest(unittest.TestCase):
         self.assertEqual(leftovers, [], "internal review notes remain in docs/: %r" % leftovers)
 
     # ------------------------------------------------------------- demo media
-    def test_mp4_is_valid_and_sized(self):
-        self.assertRegex(self.recorder_src, r"OUT_MP4\s*=\s*HERE\s*/\s*[\"']demo-clip\.mp4[\"']")
-        if not os.path.isfile(MP4):
-            self.skipTest(
-                "demo-clip.mp4 absent in text-only checkout; "
-                "run python3 docs/media/record_showcase.py to generate it"
-            )
-        with open(MP4, "rb") as fh:
-            raw = fh.read()
-        self.assertEqual(raw[4:8], b"ftyp", "demo-clip.mp4 lacks MP4 ftyp header")
-        size = os.path.getsize(MP4)
-        self.assertGreaterEqual(size, 50 * 1024, "demo-clip.mp4 is too small: %d bytes" % size)
-        self.assertLessEqual(size, 4 * 1024 * 1024, "demo-clip.mp4 is too large: %d bytes" % size)
-
-    def test_gif_is_valid_and_sized(self):
-        self.assertRegex(self.recorder_src, r"OUT_GIF\s*=\s*HERE\s*/\s*[\"']demo-clip\.gif[\"']")
-        if not os.path.isfile(GIF):
-            self.skipTest(
-                "demo-clip.gif absent in text-only checkout; "
-                "run python3 docs/media/record_showcase.py to generate it"
-            )
-        with open(GIF, "rb") as fh:
-            header = fh.read(6)
-        self.assertEqual(header, b"GIF89a", "demo-clip.gif lacks GIF89a header")
-        size = os.path.getsize(GIF)
-        self.assertGreaterEqual(size, 50 * 1024, "demo-clip.gif is too small: %d bytes" % size)
-        self.assertLessEqual(size, 5 * 1024 * 1024, "demo-clip.gif is too large: %d bytes" % size)
-
-    def test_recorder_builds_all_six_beats_and_verify_outputs(self):
+    def test_recorder_output_contracts_and_binaries(self):
         recorder = load_recorder()
         html = recorder.build_html()
 
@@ -124,8 +99,26 @@ class MediaHygieneTest(unittest.TestCase):
         self.assertIn("median abs deviation", html)
         self.assertIn("mattdani21.github.io/all-subs/demo.html", html)
 
+        # Truthfulness and timeline consistency checks from cold review.
+        self.assertIn("ILLUSTRATIVE SIMULATION", html)
+        self.assertIn("INK &amp; RAIN · ILLUSTRATIVE SIMULATION", html)
+        self.assertNotIn("tt6864046", html)
+        self.assertIn("Parse + coverage gate", html)
+        self.assertIn("1.0 s", html)
+        self.assertIn("00:05.2", html)
+        self.assertNotIn("00:07.4", html)
+        self.assertIn("left: 56%; width: 28%", html)
+        self.assertNotIn("left: 70%; width: 35%", html)
+
+        # Output path and size-limit contract.
         self.assertEqual(recorder.OUT_MP4.name, "demo-clip.mp4")
         self.assertEqual(recorder.OUT_GIF.name, "demo-clip.gif")
+        self.assertEqual(recorder.GIF_MAX_BYTES, 3_500_000)
+        self.assertEqual(recorder.MIN_DURATION, 15.0)
+        self.assertEqual(recorder.MAX_DURATION, 25.0)
+        self.assertIn("GIF_MAX_BYTES", inspect.getsource(recorder.encode_gif))
+        self.assertIn("GIF_MAX_BYTES", inspect.getsource(recorder.verify_outputs))
+        self.assertIn("last_colors", inspect.getsource(recorder.encode_gif))
 
         tmp = tempfile.mkdtemp(prefix="allsubs-media-verify-")
         try:
@@ -141,9 +134,13 @@ class MediaHygieneTest(unittest.TestCase):
             bad_gif.write_bytes(b"GIF87a" + payload)
             small_mp4 = Path(tmp) / "small.mp4"
             small_mp4.write_bytes(b"\x00\x00\x00\x20ftypisom")
+            oversize_gif = Path(tmp) / "oversize.gif"
+            oversize_gif.write_bytes(b"GIF89a" + b"\x00" * recorder.GIF_MAX_BYTES)
 
             with contextlib.redirect_stdout(io.StringIO()):
-                recorder.verify_outputs(valid_mp4, valid_gif)
+                recorder.verify_outputs(valid_mp4, valid_gif, duration=18.0)
+                recorder.verify_outputs(valid_mp4, valid_gif, duration=15.0)
+                recorder.verify_outputs(valid_mp4, valid_gif, duration=25.0)
             with contextlib.redirect_stdout(io.StringIO()):
                 with self.assertRaises(RuntimeError):
                     recorder.verify_outputs(bad_mp4, valid_gif)
@@ -151,8 +148,60 @@ class MediaHygieneTest(unittest.TestCase):
                     recorder.verify_outputs(valid_mp4, bad_gif)
                 with self.assertRaises(RuntimeError):
                     recorder.verify_outputs(small_mp4, valid_gif)
+                with self.assertRaises(RuntimeError):
+                    recorder.verify_outputs(valid_mp4, oversize_gif)
+                with self.assertRaises(RuntimeError):
+                    recorder.verify_outputs(valid_mp4, valid_gif, duration=14.9)
+                with self.assertRaises(RuntimeError):
+                    recorder.verify_outputs(valid_mp4, valid_gif, duration=25.1)
+
+            # GIF encoder must use GIF_MAX_BYTES and report the actual last palette.
+            out_gif = Path(tmp) / "fake.gif"
+
+            def fake_run(cmd, check=True):
+                Path(cmd[-1]).write_bytes(
+                    b"GIF89a" + b"\x00" * (recorder.GIF_MAX_BYTES + 1)
+                )
+
+            with mock.patch.object(recorder.subprocess, "run", side_effect=fake_run):
+                with self.assertRaisesRegex(RuntimeError, r"even at 24 colours"):
+                    recorder.encode_gif("ffmpeg", valid_mp4, out_gif)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+        # Real binaries are validated strictly when present or explicitly required.
+        require_media = os.environ.get("ALLSUBS_REQUIRE_MEDIA") == "1"
+        if require_media or os.path.isfile(MP4) or os.path.isfile(GIF):
+            self.assertTrue(
+                os.path.isfile(MP4),
+                "ALLSUBS_REQUIRE_MEDIA=1 needs docs/media/demo-clip.mp4; "
+                "run python3 docs/media/record_showcase.py",
+            )
+            self.assertTrue(
+                os.path.isfile(GIF),
+                "ALLSUBS_REQUIRE_MEDIA=1 needs docs/media/demo-clip.gif; "
+                "run python3 docs/media/record_showcase.py",
+            )
+            mp4_path, gif_path = Path(MP4), Path(GIF)
+            mp4_size, gif_size = mp4_path.stat().st_size, gif_path.stat().st_size
+            self.assertGreaterEqual(mp4_size, recorder.MIN_MEDIA_BYTES)
+            self.assertLessEqual(mp4_size, recorder.MP4_MAX_BYTES)
+            self.assertGreaterEqual(gif_size, recorder.MIN_MEDIA_BYTES)
+            self.assertLessEqual(gif_size, recorder.GIF_MAX_BYTES)
+            with open(MP4, "rb") as fh:
+                self.assertEqual(fh.read(8)[4:8], b"ftyp", "demo-clip.mp4 lacks MP4 ftyp header")
+            with open(GIF, "rb") as fh:
+                self.assertEqual(fh.read(6), b"GIF89a", "demo-clip.gif lacks GIF89a header")
+            with contextlib.redirect_stdout(io.StringIO()):
+                recorder.verify_outputs(mp4_path, gif_path)
+            if shutil.which("ffprobe"):
+                for media in (mp4_path, gif_path):
+                    duration = recorder.probe_media_duration(media)
+                    self.assertIsNotNone(
+                        duration, "ffprobe could not read duration for %s" % media
+                    )
+                    self.assertGreaterEqual(duration, 15.0)
+                    self.assertLessEqual(duration, 25.0)
 
     def test_recorder_compiles(self):
         self.assertTrue(os.path.isfile(RECORDER), "missing docs/media/record_showcase.py")
@@ -167,15 +216,22 @@ class MediaHygieneTest(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_recorder_requires_no_external_deps(self):
-        # The showcase recorder must stay stdlib-only and reproducible.
-        imports = re.findall(r"^\s*(?:import|from)\s+([A-Za-z0-9_]+)", self.recorder_src, re.M)
+        # Parse the AST so prose inside HTML/JS strings can never look like imports.
+        tree = ast.parse(self.recorder_src)
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                if node.module:
+                    imported.add(node.module.split(".")[0])
         allowed = {
-            "__future__", "base64", "concurrent", "futures", "json", "math", "os",
-            "pathlib", "re", "shutil", "socket", "struct", "subprocess", "sys",
-            "tempfile", "time", "urllib", "html",
+            "__future__", "base64", "json", "os", "pathlib", "shutil", "socket",
+            "struct", "subprocess", "sys", "tempfile", "time", "urllib",
         }
-        self.assertTrue(imports, "recorder has no imports?")
-        for name in imports:
+        self.assertTrue(imported, "recorder has no imports?")
+        for name in sorted(imported):
             self.assertIn(name, allowed, "unexpected recorder dependency: %s" % name)
         self.assertIn("xfade", self.recorder_src)
         self.assertIn("palettegen", self.recorder_src)
@@ -214,6 +270,8 @@ class MediaHygieneTest(unittest.TestCase):
             self.assertIn(label, self.readme, "README clarity table missing %s distinction" % label)
         self.assertNotRegex(self.readme, r"review-(?:deepseek|gemini|gpt|opus|pack|prompt|summary)")
         self.assertNotIn("REVIEW-BRIEF", self.readme)
+        self.assertNotIn("4.0 chars/s", self.readme)
+        self.assertIn("Ink & Rain", self.readme)
 
     # ------------------------------------------------------------------ LAUNCH
     def test_launch_playbook_is_sequenced_and_disciplined(self):
@@ -233,6 +291,10 @@ class MediaHygieneTest(unittest.TestCase):
             "demo-clip.gif",
             "homepageUrl",
             "social-card.png",
+            "python3 docs/media/record_showcase.py",
+            "ALLSUBS_REQUIRE_MEDIA=1 python3 -B -m unittest discover -s test -p test_media_hygiene.py -v",
+            "git status --ignored",
+            "docs/store/__pycache__",
         ):
             self.assertIn(needle, text, "docs/launch.md missing %r" % needle)
         self.assertRegex(text, r"(?i)days?\s*2\s*[–-]\s*4")
@@ -242,6 +304,8 @@ class MediaHygieneTest(unittest.TestCase):
         self.assertRegex(low, r"never coordinate votes|no vote coordination|do not coordinate votes")
         self.assertRegex(low, r"(?:never|do not|don't) assume trending")
         self.assertNotRegex(text, r"review-(?:deepseek|gemini|gpt|opus|pack|prompt|summary)")
+        self.assertNotIn("4.0 chars/s", text)
+        self.assertIn("Ink & Rain", text)
 
     # ---------------------------------------------------------- secret hygiene
     def test_no_secrets_or_personal_paths_in_public_files(self):
@@ -250,17 +314,28 @@ class MediaHygieneTest(unittest.TestCase):
             "docs/launch.md": self.launch,
             "docs/media/record_showcase.py": self.recorder_src,
         }
+        private_key_re = re.compile("-----" + "BEGIN (?:[A-Z ]+ )?PRIVATE KEY" + "-----")
         secret_patterns = [
             (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "API key"),
             (re.compile(r"\bwyzie-[A-Za-z0-9_-]{8,}"), "Wyzie key"),
-            (re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----"), "private key"),
+            (private_key_re, "private key"),
             (re.compile(r"/Users/[A-Za-z0-9_.-]+"), "personal absolute path"),
+        ]
+        dead_link_patterns = [
+            (re.compile(r"review-[A-Za-z0-9_-]+\.md", re.I), "deleted review note"),
+            (re.compile(r"REVIEW-BRIEF\.md", re.I), "deleted review brief"),
+            (re.compile(r"review_probe\.py", re.I), "deleted review probe"),
         ]
         for rel, content in public.items():
             for pattern, label in secret_patterns:
                 self.assertIsNone(
                     pattern.search(content),
                     "%s leaked %s" % (rel, label),
+                )
+            for pattern, label in dead_link_patterns:
+                self.assertIsNone(
+                    pattern.search(content),
+                    "%s links to %s" % (rel, label),
                 )
 
 

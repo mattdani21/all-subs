@@ -21,6 +21,7 @@ Ship quietly first, verify every public asset, then open distribution channels. 
 - [ ] Review all unpublished commits (currently 18) for secrets, licensing and unintended public artifacts; exclude internal review notes, caches and unused internal probe scripts from the public tree.
 - [ ] `./allsubs test` passes (all existing 40 tests) and `./allsubs demo --check` passes.
 - [ ] `python3 test/benchmark.py --check` is reproducible and reports **zero incorrect accepts on designated negative fixtures**; `docs/data/benchmark-results.json` records fixture provenance, config, expected outcome, observed decision, latency, alignment error and fallback cost.
+- [ ] **Media pre-push verification:** before pushing `v0.5.0`, run `python3 docs/media/record_showcase.py` and `ALLSUBS_REQUIRE_MEDIA=1 python3 -B -m unittest discover -s test -p test_media_hygiene.py -v` so `docs/media/demo-clip.mp4` and `docs/media/demo-clip.gif` are verified present, valid (`ftyp` / `GIF89a` headers and size limits), and 15–25 s duration (via `ffprobe` when available) with zero skipped tests. Then check `git status --ignored` (remove transient caches such as `docs/store/__pycache__`) and review `git status` for stray files and commit hygiene before pushing. Keep text-only worker branches free of generated binaries; render and include them only in the approved release/integration step.
 - [ ] Desktop and mobile presentation of `docs/index.html`, `docs/essay.html` and `docs/demo.html` works; the simulator makes zero external media or engine requests.
 - [ ] **Five unfamiliar testers** reach the interactive 4-Gates demo payoff within 30 seconds without assistance (watch, do not coach; fix any friction before launch).
 - [ ] **Separate publication approval** is recorded before pushing `v0.5.0`, publishing Pages or posting anywhere.
@@ -44,8 +45,8 @@ Use native uploads where the platform supports video; link previews are fallback
 
 | Asset | File | Spec / best used for |
 |---|---|---|
-| **18-second walkthrough (MP4)** | `docs/media/demo-clip.mp4` | 1280×720, 24 fps, H.264 + faststart, captioned. Native upload for Reddit, X, LinkedIn, Bilibili. |
-| **18-second walkthrough (GIF)** | `docs/media/demo-clip.gif` | 960×540, 10 fps, palette-optimized. GitHub README, V2EX, chat/forums that disallow video. |
+| **18-second Ink & Rain walkthrough (MP4)** | `docs/media/demo-clip.mp4` | 1280×720, 24 fps, H.264 + faststart, captioned. Synthetic `Ink & Rain` illustrative simulation. Native upload for Reddit, X, LinkedIn, Bilibili. |
+| **18-second Ink & Rain walkthrough (GIF)** | `docs/media/demo-clip.gif` | 960×540, 10 fps, palette-optimized. Synthetic `Ink & Rain` illustrative simulation. GitHub README, V2EX, chat/forums that disallow video. |
 | **Hero / Social Card** | `docs/social-card.png` | GitHub Social Preview, X/LinkedIn lead image. |
 | **Architecture diagram** | `docs/router-diagram.png` | Retrieval-first route explanation; second image or article figure. |
 | **Four Gates card** | `docs/media/gates-card.png` | Gate counterexamples (wrong cut, rain hallucination, drift, Cloud failover). |
@@ -54,7 +55,7 @@ Use native uploads where the platform supports video; link previews are fallback
 | **Clean artwork** | `docs/media/artwork-hero.jpg` | Text-free 16:9 banner for articles or video thumbnails. |
 | **Chrome Web Store kit** | `docs/store/*` | `screenshot-1-overlay-1280x800.png`, `screenshot-2-transcript-1280x800.png`, `screenshot-3-settings-1280x800.png`, `promo-small-440x280.png`, `promo-marquee-1400x560.png` — only use if a store listing is live or explicitly shown as previews. |
 
-**Disclosure line to reuse everywhere:** *Author here. I built All Subs; the browser demo is a simulation of the overlay and gates, while the benchmark runs the real local engine on five rights-cleared fixtures. Source is MIT.*
+**Disclosure line to reuse everywhere:** *Author here. I built All Subs; the browser demo and 18-second clip are illustrative simulations of the overlay and gates using the synthetic Ink & Rain fixture, while the benchmark runs the real local engine on five rights-cleared synthetic fixtures (`zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, `ja-en-retrieval-miss-asr`). Source is MIT.*
 
 ---
 
@@ -82,14 +83,14 @@ Avoid superlatives, "revolutionary", "10x", traction claims or emoji. Day 1 post
 >
 > The hard part is the four validation gates, each learned from a real failure:
 > 1. **Coverage (70–105%):** the first library match returned a heist film's subtitles for a 116-min feature; the last line landed 22 minutes after the credits (138 min / 116 min = 119% > 105%). Rejected before one cue was shown.
-> 2. **Silence & speech-rate:** on rain and score, Whisper hallucinated "Thank you for watching" across 30-second stretches. Chunks ≥96% silent now skip Whisper, and cues below 4.0 chars/s (that phantom was 0.6 chars/s over 78% silence) are dropped.
+> 2. **Silence & speech-rate:** on rain and score, Whisper hallucinated "Thank you for watching" across 30-second stretches. Chunks ≥96% silent now skip Whisper, and segments below the speech-rate gate (1.2 chars/s on ≥10 s segments; 0.8 chars/s on ≥6 s; that phantom was 0.6 chars/s over 78% silence) are dropped.
 > 3. **One-to-one sync & drift:** a wrong release isn't always a constant offset; PAL/NTSC runs at 1.0427×. "Check sync" samples three 30 s windows, fits `t' = scale·t + offset` with strict 1-to-1 line matching (11 matched lines, MAD 0.14 s in the demo), and "Undo sync" restores exact pre-sync timestamps.
 > 4. **Cloud failover:** when opt-in Cloud mode hit a 402 mid-film, the session stayed local and resumed with This Mac Whisper instead of discarding completed chunks.
 >
 > Evidence instead of claims:
-> - **5-fixture reproducible benchmark** (`python3 test/benchmark.py --check`) over rights-cleared fixtures spanning languages, timing drift, wrong candidates and retrieval failure. It records fixture provenance, config, expected outcome, observed decision, latency, alignment error, fallback cost and failures; negative fixtures have zero incorrect accepts. Results and hardware are checked in at `docs/data/benchmark-results.json`.
+> - **5-fixture reproducible benchmark** (`python3 test/benchmark.py --check`) over five rights-cleared synthetic fixtures: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `ja-en-retrieval-miss-asr`, spanning languages, timing drift, wrong candidates and retrieval failure. It records fixture provenance, config, expected outcome, observed decision, latency, alignment error, fallback cost and failures; negative fixtures have zero incorrect accepts. Results and hardware are checked in at `docs/data/benchmark-results.json`.
 > - **Engineering essay** with methodology, gate counterexamples and failures (the URL above).
-> - **Zero-install interactive demo** at https://mattdani21.github.io/all-subs/demo.html: a browser simulation of the overlay, dual-speaker bilingual stack, searchable click-to-seek transcript, local `.srt`/`.vtt` drop, and the 4-gates Failure Lab. No engine, no API key, no network requests. It is clearly labelled as a simulation, not live ASR.
+> - **Zero-install interactive demo** at https://mattdani21.github.io/all-subs/demo.html: a browser simulation of the overlay using the synthetic `Ink & Rain` fixture, with a dual-speaker bilingual stack, searchable click-to-seek transcript, local `.srt`/`.vtt` drop, and the 4-gates Failure Lab. No engine, no API key, no network requests. It is clearly labelled as an illustrative simulation, not live ASR.
 >
 > Security boundary: paired 48-hex-character Bearer token (`0600`), loopback bind, strict Host/Origin/Content-Type validation, extension-only CORS echo (never `*`), content-script endpoint allowlist, extension-only Cloud consent, and an offline mode tested to make zero outbound network calls.
 >

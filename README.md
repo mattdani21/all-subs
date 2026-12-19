@@ -14,7 +14,7 @@
 
 <img src="docs/media/demo-clip.gif" alt="All Subs v0.5.0 18-second walkthrough: retrieval-first routing, dual-speaker bilingual overlay, searchable transcript, validation gates, and sync" width="100%">
 
-<sub>18-second walkthrough — simulated playground visuals, real extension UX and measured engineering below.</sub>
+<sub>18-second walkthrough — illustrative Ink &amp; Rain simulation; measured benchmark and real extension below.</sub>
 
 </div>
 
@@ -36,7 +36,7 @@ Built because a 116-minute Chinese film on bilibili.tv had no subtitle track and
 
 | Surface | What it is | What it proves — and what it does not |
 |---|---|---|
-| **Simulated** — [`docs/demo.html`](https://mattdani21.github.io/all-subs/demo.html) | Zero-install browser playground with a procedural cinema canvas, real Shadow DOM overlay logic, local `.srt`/`.vtt` parsing, and the 4 Gates Failure Lab | Lets anyone inspect the overlay, transcript, style presets and gate counterexamples in one tab. It does **not** run Whisper/ASR or call the local engine. |
+| **Simulated** — [`docs/demo.html`](https://mattdani21.github.io/all-subs/demo.html) | Zero-install browser playground with a procedural `Ink & Rain` cinema canvas, real Shadow DOM overlay logic, local `.srt`/`.vtt` parsing, and the 4 Gates Failure Lab | Lets anyone inspect the overlay, transcript, style presets and gate counterexamples in one tab. It does **not** run Whisper/ASR or call the local engine. |
 | **Measured** — [`test/benchmark.py`](test/benchmark.py) + [`docs/data/benchmark-results.json`](docs/data/benchmark-results.json) | Reproducible 5-fixture benchmark run against the real local engine on recorded hardware | Records fixture provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures. Numbers are environment-specific measurements, not forecasts. |
 | **Real extension** — [`extension/`](extension/) + `./allsubs start` | Chrome MV3 extension paired with the local engine on your Mac | Handles real web video, retrieval, local Whisper, opt-in Cloud, pairing, transcript seek, timing nudge and `.srt`/`.vtt` export. Install is still terminal-first and unpacked until store packaging ships. |
 
@@ -66,7 +66,7 @@ Local `.srt`/`.vtt` import bypasses retrieval and AI entirely: the file is parse
 Models are the easy part. A subtitle router is gates, not if-statements. Every cue passes four checks before it can reach the overlay:
 
 1. **Coverage gate (70–105% of runtime)** — a matching title can still return subtitles from another cut. In testing, a library track ran 138 minutes for a 116-minute film: +22 minutes past the credits, 119% > 105%, rejected before a single cue was shown.
-2. **Silence & speech-rate gate** — left alone on rain and score, Whisper invented `"Thank you for watching"` across 30-second stretches. Chunks that are ≥96% silent skip Whisper entirely, and cues below 4.0 chars/s are dropped as phantom speech.
+2. **Silence & speech-rate gate** — left alone on rain and score, Whisper invented `"Thank you for watching"` across 30-second stretches. Chunks that are ≥96% silent skip Whisper entirely, and segments below the speech-rate gate (1.2 chars/s on ≥10 s segments; 0.8 chars/s on ≥6 s) are dropped as phantom speech.
 3. **One-to-one sync & drift** — a wrong release isn't always a constant offset; PAL/NTSC runs at 1.0427×. **Check sync** samples three 30 s windows, fits `t' = scale·t + offset` with strict 1-to-1 line matching, and **Undo sync** restores exact pre-sync timestamps.
 4. **Cloud failover** — when opt-in Cloud mode hits a 402 mid-film, the session is preserved locally and resumes with This Mac Whisper instead of losing completed chunks.
 
@@ -74,7 +74,7 @@ The overlay badge always shows which route answered (*YouTube subs*, *official s
 
 ## Reproducible 5-fixture benchmark
 
-The repository ships a reproducible benchmark over five rights-cleared fixtures spanning languages, timing drift, incorrect candidates and retrieval failure. Where feasible it compares retrieval-first routing against transcription-only, and records the fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures.
+The repository ships a reproducible benchmark over five rights-cleared synthetic fixtures spanning languages, timing drift, incorrect candidates and retrieval failure: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `ja-en-retrieval-miss-asr`. Where feasible it compares retrieval-first routing against transcription-only, and records the fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures.
 
 ```bash
 python3 test/benchmark.py --check
@@ -274,4 +274,4 @@ test/                    unit, HTTP security, media hygiene and Node overlay tes
 
 ## Licence
 
-MIT. The film in the screenshot is *Shadow* (2018), used only to demonstrate the tool.
+MIT. The 18-second showcase uses the synthetic *Ink & Rain* fixture; the real-film screenshot in project docs is *Shadow* (2018), used only to demonstrate the tool.
