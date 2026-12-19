@@ -55,7 +55,7 @@ Use native uploads where the platform supports video; link previews are fallback
 | **Clean artwork** | `docs/media/artwork-hero.jpg` | Text-free 16:9 banner for articles or video thumbnails. |
 | **Chrome Web Store kit** | `docs/store/*` | `screenshot-1-overlay-1280x800.png`, `screenshot-2-transcript-1280x800.png`, `screenshot-3-settings-1280x800.png`, `promo-small-440x280.png`, `promo-marquee-1400x560.png` — only use if a store listing is live or explicitly shown as previews. |
 
-**Disclosure line to reuse everywhere:** *Author here. I built All Subs; the browser demo and 18-second clip are illustrative simulations of the overlay and gates using the synthetic Ink & Rain fixture, while the benchmark runs the real local engine on five rights-cleared synthetic fixtures (`zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, `ja-en-retrieval-miss-asr`). Source is MIT.*
+**Disclosure line to reuse everywhere:** *Author here. I built All Subs; the browser demo and 18-second clip are illustrative simulations of the overlay and gates using the synthetic Ink & Rain fixture, while the benchmark runs the real local engine on five rights-cleared synthetic fixtures (`zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, `en-retrieval-miss-asr`). Source is MIT.*
 
 ---
 
@@ -88,7 +88,7 @@ Avoid superlatives, "revolutionary", "10x", traction claims or emoji. Day 1 post
 > 4. **Cloud failover:** when opt-in Cloud mode hit a 402 mid-film, the session stayed local and resumed with This Mac Whisper instead of discarding completed chunks.
 >
 > Evidence instead of claims:
-> - **5-fixture reproducible benchmark** (`python3 test/benchmark.py --check`) over five rights-cleared synthetic fixtures: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `ja-en-retrieval-miss-asr`, spanning languages, timing drift, wrong candidates and retrieval failure. It records fixture provenance, config, expected outcome, observed decision, latency, alignment error, fallback cost and failures; negative fixtures have zero incorrect accepts. Results and hardware are checked in at `docs/data/benchmark-results.json`.
+> - **5-fixture reproducible benchmark** (`python3 test/benchmark.py --check`) over five rights-cleared synthetic fixtures: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `en-retrieval-miss-asr`, spanning languages, timing drift, wrong candidates and retrieval failure. It records fixture provenance, config, expected outcome, observed decision, latency, alignment error, fallback cost and failures; negative fixtures have zero incorrect accepts. Results and hardware are checked in at `docs/data/benchmark-results.json`.
 > - **Engineering essay** with methodology, gate counterexamples and failures (the URL above).
 > - **Zero-install interactive demo** at https://mattdani21.github.io/all-subs/demo.html: a browser simulation of the overlay using the synthetic `Ink & Rain` fixture, with a dual-speaker bilingual stack, searchable click-to-seek transcript, local `.srt`/`.vtt` drop, and the 4-gates Failure Lab. No engine, no API key, no network requests. It is clearly labelled as an illustrative simulation, not live ASR.
 >

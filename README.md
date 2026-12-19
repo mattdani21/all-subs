@@ -74,7 +74,7 @@ The overlay badge always shows which route answered (*YouTube subs*, *official s
 
 ## Reproducible 5-fixture benchmark
 
-The repository ships a reproducible benchmark over five rights-cleared synthetic fixtures spanning languages, timing drift, incorrect candidates and retrieval failure: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `ja-en-retrieval-miss-asr`. Where feasible it compares retrieval-first routing against transcription-only, and records the fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures.
+The repository ships a reproducible benchmark over five rights-cleared synthetic fixtures spanning languages, timing drift, incorrect candidates and retrieval failure: `zh-en-clean-retrieve`, `wrong-cut-overrun-negative`, `rain-silence-hallucination-negative`, `pal-ntsc-drift-sync`, and `en-retrieval-miss-asr`. Where feasible it compares retrieval-first routing against transcription-only, and records the fixture, provenance, configuration, expected outcome, observed decision, latency, alignment error, acceptance decisions, fallback costs and failures.
 
 ```bash
 python3 test/benchmark.py --check
