@@ -394,7 +394,7 @@ def beat_4_html() -> str:
           <div class="bar-row"><span>Silence</span><div class="meter"><i class="fill gray" id="b4-silence-fill"></i><i class="zone"></i></div><b>78% silent</b></div>
         </div>
         <div class="evidence">
-          <div><span class="ev-k">Candidate</span><span>00:14.5 → 00:18.5 “Thank you for watching”</span></div>
+          <div><span class="ev-k">Candidate</span><span>00:14.5 → 00:51.2 “Thank you for watching”</span></div>
           <div><span class="ev-k">Audio probe</span><span>78% silent · rain and score only</span></div>
           <div><span class="ev-k">Threshold</span><span>0.6 chars/s &lt; 1.2 chars/s → phantom cue</span></div>
         </div>
@@ -453,7 +453,7 @@ def beat_5_html() -> str:
         </div>
         <div class="sync-scale mono"><span>−3.00 s</span><span>0.00 s</span><span>+3.00 s</span></div>
       </div>
-      <div class="equation"><code>t' = 1.0000 · t + 0.00 s</code><span class="pill accent">PAL/NTSC 1.0427× drift supported</span></div>
+      <div class="equation"><code>t' = 1.0000 · t − 2.40 s  →  residual 0.00 s</code><span class="pill accent">PAL/NTSC 1.0427× drift supported</span></div>
       <div class="sync-steps">
         <div class="sync-step"><span class="tick">✓</span><span><b>3 × 30 s windows</b> sampled · strict 1-to-1 content matching</span></div>
         <div class="sync-step"><span class="tick">✓</span><span><b>Offset +2.40 s</b> across 11 lines · <b>MAD 0.14 s</b></span></div>
@@ -1270,29 +1270,32 @@ class ChromeSession:
         path.write_bytes(raw)
 
     def close(self) -> None:
-        try:
-            if getattr(self, "ws", None) is not None:
+        ws = getattr(self, "ws", None)
+        if ws is not None:
+            try:
+                self.call("Browser.close")
+            except Exception:
+                pass
+            try:
+                ws.sock.close()
+            except Exception:
+                pass
+        proc = getattr(self, "proc", None)
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+            except Exception:
                 try:
-                    self.call("Browser.close")
+                    proc.kill()
                 except Exception:
                     pass
-        finally:
-            proc = getattr(self, "proc", None)
-            if proc is not None:
-                try:
-                    if proc.poll() is None:
-                        proc.terminate()
-                        proc.wait(timeout=5)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-                try:
-                    if proc.poll() is None:
-                        proc.wait(timeout=2)
-                except Exception:
-                    pass
+            try:
+                if proc.poll() is None:
+                    proc.wait(timeout=2)
+            except Exception:
+                pass
 
 
 def find_chrome() -> str:

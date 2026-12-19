@@ -246,6 +246,8 @@ class MediaHygieneTest(unittest.TestCase):
         self.assertNotIn("0.6 < 4.0", self.recorder_src)
         self.assertIn("threshold 1.2 chars/s", self.recorder_src)
         self.assertIn("1.2 chars/s", self.recorder_src)
+        self.assertIn("00:14.5 → 00:51.2", self.recorder_src)
+        self.assertAlmostEqual(22 / (51.2 - 14.5), 0.6, places=2)
 
     # ------------------------------------------------------------------ README
     def test_readme_positioning_above_the_fold(self):
