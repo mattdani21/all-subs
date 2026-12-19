@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -59,9 +60,9 @@ FIXTURE_EXPECTATIONS = [
         "observed_decision": "ALIGN_DRIFT",
     },
     {
-        "fixture": "ja-en-retrieval-miss-asr",
+        "fixture": "en-retrieval-miss-asr",
         "category": "fallback",
-        "language_pair": "ja / en -> en",
+        "language_pair": "en -> en",
         "gate": "Gate 3 · Retrieval Miss → Local Whisper / Cloud 402 Failover",
         "expected_outcome": "FALLBACK_ASR",
         "observed_decision": "FALLBACK_ASR",
@@ -108,7 +109,7 @@ class BenchmarkContractTests(unittest.TestCase):
         ):
             self.assertIn(key, report, "top-level key missing: " + key)
         self.assertEqual(report["schema_version"], "1.0")
-        self.assertEqual(report["allsubs_version"], "0.5.0")
+        self.assertEqual(report["allsubs_version"], benchmark.captions.VERSION)
         self.assertRegex(report["generated_at"], ISO_UTC_RE)
         self.assertEqual(report["mode"], "deterministic-offline")
 
@@ -134,18 +135,26 @@ class BenchmarkContractTests(unittest.TestCase):
         lowered = methodology.lower()
         self.assertIn("offline", lowered)
         self.assertTrue("whisper" in lowered or "asr" in lowered)
+        self.assertIn("synthetic", lowered)
+        self.assertIn("not commercial", lowered)
+        self.assertIn("extrapol", lowered)
+        self.assertIn("whisper_compat_shim", lowered)
 
         limits = report["failures_and_limits"]
         self.assertIsInstance(limits, list)
-        self.assertEqual(len(limits), 4, "exactly 4 candid failure/limit notes")
+        self.assertGreaterEqual(len(limits), 4, "at least 4 candid failure/limit notes")
         for note in limits:
             self.assertIsInstance(note, str)
             self.assertGreater(len(note), 40)
         joined = " ".join(limits).lower()
-        self.assertIn("drM".lower(), joined)
+        self.assertIn("drm", joined)
         self.assertIn("fullscreen", joined)
         self.assertIn("same-length", joined)
         self.assertIn("cross-language", joined)
+        self.assertIn("synthetic", joined)
+        self.assertIn("not commercial", joined)
+        self.assertIn("extrapol", joined)
+        self.assertIn("whisper_compat_shim", joined)
 
     def test_02_summary_invariants(self):
         summary = self.report["summary"]
@@ -200,8 +209,8 @@ class BenchmarkContractTests(unittest.TestCase):
     def test_04_fixture1_retrieval_positive(self):
         item = _fixture(self.report, "zh-en-clean-retrieve")
         m = item["measurements"]
-        self.assertEqual(m["alignment_error_s"], 0.0)
-        self.assertEqual(m["drift_scale"], 1.0)
+        self.assertIsNone(m["alignment_error_s"])
+        self.assertIsNone(m["drift_scale"])
         self.assertEqual(m["estimated_cost_usd"], 0.0)
         self.assertEqual(m["cues_in"], 80)
         self.assertEqual(m["cues_out"], 80)
@@ -232,7 +241,7 @@ class BenchmarkContractTests(unittest.TestCase):
         self.assertEqual(m["cues_after_ads"], 80)
         self.assertEqual(m["cues_out"], 0)
         self.assertIsNone(m["alignment_error_s"])
-        self.assertEqual(m["drift_scale"], 1.0)
+        self.assertIsNone(m["drift_scale"])
 
     def test_06_fixture3_hallucination_negative(self):
         item = _fixture(self.report, "rain-silence-hallucination-negative")
@@ -257,29 +266,36 @@ class BenchmarkContractTests(unittest.TestCase):
     def test_07_fixture4_pal_ntsc_drift_sync(self):
         item = _fixture(self.report, "pal-ntsc-drift-sync")
         m = item["measurements"]
-        self.assertLessEqual(abs(m["offset_s"] - 1.80), 0.20)
-        self.assertLessEqual(abs(m["drift_scale"] - 1.0427), 0.003)
-        self.assertLessEqual(m["alignment_error_s"], 0.25)
+        self.assertLessEqual(abs(m["offset_s"] - 1.80), 0.15)
+        self.assertLessEqual(abs(m["drift_scale"] - 1.0427), 0.002)
+        self.assertGreater(m["alignment_error_s"], 0.0)
+        self.assertLessEqual(m["alignment_error_s"], 0.15)
         self.assertEqual(m["pairs_matched"], 15)
         self.assertEqual(m["cues_in"], 15)
         self.assertEqual(m["cues_out"], 15)
         self.assertEqual(m["duplicate_distractors"], 3)
+        self.assertEqual(m["distractor_matches"], 0)
         self.assertEqual(m["false_accepts"], 0)
+        self.assertEqual(m["undo_endpoint_http_status"], 200)
+        self.assertTrue(m["undo_endpoint_ok"])
         self.assertTrue(m["roundtrip_restore_exact"])
         self.assertEqual(m["estimated_cost_usd"], 0.0)
         self.assertEqual(item["configuration"].get("injected_offset_s"), 1.80)
         self.assertEqual(item["configuration"].get("injected_scale"), 1.0427)
         self.assertEqual(item["configuration"].get("window_s"), 60.0)
         self.assertEqual(item["configuration"].get("sample_windows"), 3)
+        self.assertEqual(item["configuration"].get("jitter_pattern_s"),
+                         [0.04, -0.05, 0.03, -0.02, 0.06])
+        self.assertEqual(item["configuration"].get("jitter_max_abs_s"), 0.06)
 
     def test_08_fixture5_offline_fallback_contract(self):
-        item = _fixture(self.report, "ja-en-retrieval-miss-asr")
+        item = _fixture(self.report, "en-retrieval-miss-asr")
         m = item["measurements"]
         conf = item["configuration"]
+        self.assertEqual(item["language_pair"], "en -> en")
         self.assertIs(conf.get("live_whisper_used"), False)
         self.assertTrue(conf.get("offline_simulation"))
         self.assertEqual(m["false_accepts"], 0)
-        self.assertGreaterEqual(m["cues_out"], 1)
         self.assertEqual(m["cues_in"], 3)
         self.assertEqual(m["cues_out"], 2)
         self.assertIn("retrieve_latency_ms_ref", m)
@@ -301,20 +317,30 @@ class BenchmarkContractTests(unittest.TestCase):
         again = benchmark.run_benchmark(live_asr=False)
         self.assertEqual([f["fixture"] for f in again["fixtures"]],
                          [f["fixture"] for f in self.report["fixtures"]])
+        wall_clock_keys = {
+            "latency_ms", "asr_latency_ms", "pipeline_latency_ms",
+            "retrieve_median_ms", "retrieve_latency_ms_ref", "generated_at",
+        }
         for first, second in zip(self.report["fixtures"], again["fixtures"]):
             self.assertEqual(first["expected_outcome"], second["expected_outcome"])
             self.assertEqual(first["observed_decision"], second["observed_decision"])
             self.assertEqual(first["passed"], second["passed"])
             self.assertEqual(first["configuration"], second["configuration"])
             m1, m2 = first["measurements"], second["measurements"]
-            stable_keys = [k for k in m1.keys()
-                           if "latency" not in k and "ms" not in k
-                           and k not in ("snapped_start_s", "onset_snap_ms",
-                                         "alignment_error_s", "pipeline_latency_ms",
-                                         "offset_s", "drift_scale")]
-            for key in stable_keys:
+            self.assertEqual(set(m1.keys()), set(m2.keys()))
+            for key in sorted(m1.keys()):
+                if key in wall_clock_keys:
+                    continue
                 self.assertEqual(m1[key], m2[key],
                                  "%s.%s not reproducible" % (first["fixture"], key))
+        fx3_a = _fixture(self.report, "rain-silence-hallucination-negative")["measurements"]
+        fx3_b = _fixture(again, "rain-silence-hallucination-negative")["measurements"]
+        for key in ("snapped_start_s", "onset_snap_ms", "alignment_error_s"):
+            self.assertEqual(fx3_a[key], fx3_b[key])
+        fx4_a = _fixture(self.report, "pal-ntsc-drift-sync")["measurements"]
+        fx4_b = _fixture(again, "pal-ntsc-drift-sync")["measurements"]
+        for key in ("offset_s", "drift_scale", "alignment_error_s"):
+            self.assertEqual(fx4_a[key], fx4_b[key])
         self.assertEqual(again["summary"]["total_fixtures"], 5)
         self.assertEqual(again["summary"]["negative_false_accepts"], 0)
 
@@ -322,16 +348,51 @@ class BenchmarkContractTests(unittest.TestCase):
         def forbidden(*args, **kwargs):
             raise AssertionError("network call attempted during benchmark")
 
-        def forbidden_write(*args, **kwargs):
-            raise AssertionError("benchmark tried to write user cache/config")
+        recorded_writes = []
+        real_connect = socket.socket.connect
+        real_save_cache = benchmark.captions.save_cache
+        real_save_config = benchmark.captions.save_config
+        real_to_disk = benchmark.server.Job.to_disk
+
+        def assert_temp_write(path):
+            expanded = os.path.abspath(path)
+            real_data = os.path.abspath(os.path.join(
+                os.path.expanduser("~"), ".allsubs"))
+            if expanded == real_data or expanded.startswith(real_data + os.sep):
+                raise AssertionError("benchmark wrote real user data: " + expanded)
+            if "allsubs-bench-" not in expanded:
+                raise AssertionError("write outside isolated temp state: " + expanded)
+            recorded_writes.append(expanded)
+
+        def guarded_save_cache(key, data):
+            assert_temp_write(benchmark.captions.cache_path(key))
+            return real_save_cache(key, data)
+
+        def guarded_save_config(data):
+            assert_temp_write(benchmark.captions.CONFIG_PATH)
+            return real_save_config(data)
+
+        def guarded_to_disk(job):
+            assert_temp_write(os.path.join(
+                benchmark.captions.JOBS_DIR, job.id + ".json"))
+            return real_to_disk(job)
+
+        def guarded_connect(sock, address):
+            host = address[0] if isinstance(address, (tuple, list)) and address else None
+            if host == "127.0.0.1":
+                return real_connect(sock, address)
+            raise AssertionError("external network attempt during benchmark: %r"
+                                 % (address,))
 
         with mock.patch("urllib.request.urlopen", side_effect=forbidden), \
-             mock.patch.object(benchmark.captions, "save_cache", side_effect=forbidden_write), \
-             mock.patch.object(benchmark.captions, "save_config", side_effect=forbidden_write), \
-             mock.patch.object(benchmark.server.Job, "to_disk", side_effect=forbidden_write):
+             mock.patch.object(socket.socket, "connect", guarded_connect), \
+             mock.patch.object(benchmark.captions, "save_cache", new=guarded_save_cache), \
+             mock.patch.object(benchmark.captions, "save_config", new=guarded_save_config), \
+             mock.patch.object(benchmark.server.Job, "to_disk", new=guarded_to_disk):
             report = benchmark.run_benchmark(live_asr=False)
         self.assertTrue(all(f["passed"] for f in report["fixtures"]))
         self.assertEqual(report["summary"]["negative_false_accepts"], 0)
+        self.assertTrue(recorded_writes, "fixture 4 undo should persist only to temp state")
 
     def test_11_live_asr_requested_but_unavailable_stays_honest(self):
         unavailable = {"whisper_cli": False, "model": False, "say": False, "ffmpeg": True}
@@ -339,7 +400,7 @@ class BenchmarkContractTests(unittest.TestCase):
                                return_value=unavailable):
             report = benchmark.run_benchmark(live_asr=True)
         self.assertEqual(report["mode"], "deterministic-offline")
-        item = _fixture(report, "ja-en-retrieval-miss-asr")
+        item = _fixture(report, "en-retrieval-miss-asr")
         self.assertIs(item["configuration"]["live_whisper_used"], False)
         self.assertIs(item["configuration"]["live_asr_requested"], True)
         self.assertTrue(item["configuration"]["live_asr_unavailable_reason"])
@@ -422,6 +483,67 @@ class BenchmarkContractTests(unittest.TestCase):
         self.assertTrue(any("Users" in v or "personal" in v.lower() or "path" in v.lower()
                             for v in violations), violations)
         self.assertTrue(any("negative" in v.lower() for v in violations), violations)
+
+    def test_16_failed_check_leaves_existing_out_untouched(self):
+        failed_fixture = copy.deepcopy(self.report)
+        failed_fixture["fixtures"][0]["passed"] = False
+        false_accept = copy.deepcopy(self.report)
+        false_accept["fixtures"][1]["measurements"]["false_accepts"] = 1
+        false_accept["summary"]["negative_false_accepts"] = 1
+        with tempfile.TemporaryDirectory(prefix="allsubs-bench-out-") as tmp:
+            for index, bad_report in enumerate((failed_fixture, false_accept)):
+                out_path = os.path.join(tmp, "existing-%d.json" % index)
+                sentinel = ('{"sentinel": %d}\n' % index).encode("utf-8")
+                with open(out_path, "wb") as fh:
+                    fh.write(sentinel)
+                with mock.patch.object(benchmark, "run_benchmark",
+                                       return_value=bad_report):
+                    with contextlib.redirect_stdout(io.StringIO()), \
+                         contextlib.redirect_stderr(io.StringIO()):
+                        code = benchmark.main(["--check", "--out", out_path])
+                self.assertNotEqual(code, 0)
+                with open(out_path, "rb") as fh:
+                    self.assertEqual(fh.read(), sentinel,
+                                     "--out was overwritten by a failed --check run")
+            missing_out = os.path.join(tmp, "never-created.json")
+            with mock.patch.object(benchmark, "run_benchmark",
+                                   return_value=failed_fixture):
+                with contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    code = benchmark.main(["--check", "--out", missing_out])
+            self.assertNotEqual(code, 0)
+            self.assertFalse(os.path.exists(missing_out),
+                             "--out was created despite failed --check")
+
+    def test_17_committed_results_match_offline_contract(self):
+        committed_path = os.path.join(ROOT, "docs", "data", "benchmark-results.json")
+        self.assertTrue(os.path.isfile(committed_path),
+                        "committed benchmark-results.json missing")
+        with open(committed_path, encoding="utf-8") as fh:
+            committed = json.load(fh)
+        self.assertEqual(benchmark.validate_report(committed), [])
+        blob = json.dumps(committed, ensure_ascii=False)
+        self.assertNotIn("/Users/", blob)
+        self.assertNotIn("/home/", blob)
+        self.assertNotRegex(blob, r"/(?:Users|home|var|tmp|private|opt)/")
+        self.assertNotRegex(blob, r"sk-[A-Za-z0-9_-]{8,}")
+        self.assertNotIn("Bearer ", blob)
+        self.assertNotIn("api_key", blob.lower())
+        self.assertNotIn("authorization", blob.lower())
+        self.assertEqual(committed["summary"]["negative_false_accepts"], 0)
+        self.assertEqual(
+            tuple(f["fixture"] for f in committed["fixtures"]),
+            benchmark.EXPECTED_FIXTURE_NAMES)
+        fresh = {f["fixture"]: f for f in self.report["fixtures"]}
+        for item in committed["fixtures"]:
+            name = item["fixture"]
+            self.assertEqual(item["measurements"]["false_accepts"], 0)
+            self.assertEqual(item["expected_outcome"], item["observed_decision"],
+                             name + ": expected/observed mismatch")
+            self.assertEqual(item["expected_outcome"],
+                             fresh[name]["expected_outcome"], name)
+            self.assertEqual(item["observed_decision"],
+                             fresh[name]["observed_decision"], name)
 
 
 if __name__ == "__main__":

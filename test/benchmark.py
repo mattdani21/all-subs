@@ -14,6 +14,7 @@ import atexit
 import contextlib
 import datetime
 import gzip
+import http.client
 import json
 import math
 import os
@@ -23,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 
@@ -77,7 +79,7 @@ EXPECTED_FIXTURE_NAMES = (
     "wrong-cut-overrun-negative",
     "rain-silence-hallucination-negative",
     "pal-ntsc-drift-sync",
-    "ja-en-retrieval-miss-asr",
+    "en-retrieval-miss-asr",
 )
 
 NEGATIVE_FIXTURE_NAMES = (
@@ -394,8 +396,8 @@ def _fixture1_clean_retrieve(workdir):
             "gzip bytes." % (raw_bytes, gzip_bytes)),
         "measurements": {
             "latency_ms": latency_ms,
-            "alignment_error_s": 0.0,
-            "drift_scale": 1.0,
+            "alignment_error_s": None,
+            "drift_scale": None,
             "cues_in": len(parsed),
             "cues_out": len(display),
             "false_accepts": 0 if accepted else 1,
@@ -478,7 +480,7 @@ def _fixture2_wrong_cut_overrun(workdir):
         "measurements": {
             "latency_ms": latency_ms,
             "alignment_error_s": None,
-            "drift_scale": 1.0,
+            "drift_scale": None,
             "cues_in": len(parsed),
             "cues_out": 0 if ok is False else len(stripped),
             "false_accepts": false_accepts,
@@ -570,7 +572,7 @@ def _fixture3_silence_hallucinations(workdir):
         "measurements": {
             "latency_ms": latency_ms,
             "alignment_error_s": alignment_error,
-            "drift_scale": 1.0,
+            "drift_scale": None,
             "cues_in": len(candidate_segments),
             "cues_out": len(snapped),
             "false_accepts": false_accepts,
@@ -586,10 +588,83 @@ def _fixture3_silence_hallucinations(workdir):
     }
 
 
+def _exercise_align_undo_endpoint(job, expected_original, workdir):
+    """POST /api/jobs/{id}/align/undo against an ephemeral loopback server with
+    isolated temp HOME/token; proves the real handler restores exact timestamps."""
+    prev_job = server.JOBS.get(job.id)
+    server.JOBS[job.id] = job
+    httpd = None
+    thread = None
+    status = None
+    payload = None
+    error = None
+    orig_home = os.environ.get("HOME")
+    orig_token = os.environ.get("ALLSUBS_TOKEN")
+    try:
+        os.environ["HOME"] = workdir
+        token = "bench-isolated-token"
+        os.environ["ALLSUBS_TOKEN"] = token
+        server.AUTH_TOKEN = token
+        httpd = server.AllSubsHTTPServer(("127.0.0.1", 0), server.Handler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(
+            target=httpd.serve_forever, kwargs={"poll_interval": 0.05},
+            daemon=True)
+        thread.start()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            body = b"{}"
+            headers = {
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "Host": "127.0.0.1:%d" % port,
+            }
+            conn.request("POST", "/api/jobs/%s/align/undo" % job.id,
+                         body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            status = resp.status
+            try:
+                payload = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                payload = {"raw": raw.decode("utf-8", "replace")[:200]}
+        finally:
+            conn.close()
+    except Exception as exc:
+        error = _sanitize_text(str(exc), (workdir,))
+    finally:
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()
+        if thread is not None:
+            thread.join(timeout=2)
+        if prev_job is None:
+            server.JOBS.pop(job.id, None)
+        else:
+            server.JOBS[job.id] = prev_job
+        if orig_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = orig_home
+        if orig_token is None:
+            os.environ.pop("ALLSUBS_TOKEN", None)
+        else:
+            os.environ["ALLSUBS_TOKEN"] = orig_token
+    restored = [(c["start"], c["end"]) for c in job.cues]
+    ok = (status == 200 and isinstance(payload, dict)
+          and payload.get("ok") is True and payload.get("restored") is True
+          and restored == expected_original
+          and job._pre_align_cues is None)
+    return {"ok": bool(ok), "status": status, "error": error,
+            "payload": payload}
+
+
 def _fixture4_drift_sync(workdir):
     injected_offset = 1.80
     injected_scale = 1.0427
     window = 60.0
+    jitter_pattern = [0.04, -0.05, 0.03, -0.02, 0.06]
     window_ts = [
         [120.0, 140.0, 160.0, 180.0, 200.0],
         [500.0, 520.0, 540.0, 560.0, 580.0],
@@ -627,15 +702,19 @@ def _fixture4_drift_sync(workdir):
             text = en_lines[idx]
             cues.append({"start": float(t), "end": float(t + 3.0),
                          "src": text, "dst": zh_lines[idx]})
-            obs_t = round(t * injected_scale + injected_offset, 3)
+            jitter = jitter_pattern[idx % len(jitter_pattern)]
+            obs_t = round(t * injected_scale + injected_offset + jitter, 3)
             observations.append((obs_t, text, win_idx))
             idx += 1
     # Three repeated-phrase distractor observations of cue 0's line, all placed
     # farther from cue 0 than its genuine observation so strict one-to-one
     # matching cannot double-count them.
     real_obs0 = observations[0][0]
+    distractor_times = set()
     for delta in (0.8, 1.6, 2.4):
-        observations.append((round(real_obs0 + delta, 3), en_lines[0], 0))
+        distractor_time = round(real_obs0 + delta, 3)
+        distractor_times.add(distractor_time)
+        observations.append((distractor_time, en_lines[0], 0))
 
     t0 = time.perf_counter()
     pairs = captions._match_pairs(observations, cues, window=window, min_sim=0.5)
@@ -644,9 +723,13 @@ def _fixture4_drift_sync(workdir):
     latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     unique_cues = len({c for c, _o in fit_input})
     windows_matched = len({w for _c, _o, w in pairs if w is not None})
+    matched_distractors = sum(
+        1 for _c, obs_t, _w in pairs
+        if any(abs(obs_t - dt) < 1e-6 for dt in distractor_times))
+    false_accepts = matched_distractors
 
-    # Round-trip reversible restore following server.Job / _pre_align_cues semantics.
-    job = server.Job("bench-align", "https://example.invalid/synthetic")
+    # Reversible restore through the REAL HTTP /align/undo endpoint.
+    job = server.Job("benchalign1", "https://example.invalid/synthetic")
     job.add_cues([{"start": c["start"], "end": c["end"],
                    "src": c["src"], "dst": c["dst"]} for c in cues])
     original = [(c["start"], c["end"]) for c in job.cues]
@@ -657,34 +740,27 @@ def _fixture4_drift_sync(workdir):
             cue["end"] = max(0.0, cue["end"] * scale + offset)
         job.version += 1
     aligned = [(c["start"], c["end"]) for c in job.cues]
-    saved = list(job._pre_align_cues) if job._pre_align_cues else None
-    restored_ok = False
-    if saved and len(saved) == len(job.cues):
-        with job.lock:
-            for cue, saved_item in zip(job.cues, saved):
-                if isinstance(saved_item, dict):
-                    cue["start"] = saved_item["start"]
-                    cue["end"] = saved_item["end"]
-                else:
-                    cue["start"], cue["end"] = saved_item
-            job._pre_align_cues = None
-            job.version += 1
-        restored = [(c["start"], c["end"]) for c in job.cues]
-        restored_ok = restored == original
+    undo = _exercise_align_undo_endpoint(job, original, workdir)
+    restored_ok = bool(undo["ok"])
     aligned_vs_injected = 0.0
+    aligned_vs_observed = 0.0
     for i, cue in enumerate(cues):
         expected_obs = cue["start"] * injected_scale + injected_offset
         aligned_vs_injected = max(aligned_vs_injected,
                                   abs(aligned[i][0] - expected_obs))
+        aligned_vs_observed = max(aligned_vs_observed,
+                                  abs(aligned[i][0] - observations[i][0]))
 
     passed = (len(pairs) == 15 and unique_cues == 15
-              and abs(offset - injected_offset) <= 0.20
-              and abs(scale - injected_scale) <= 0.003
-              and mad <= 0.25 and restored_ok
+              and windows_matched == 3
+              and abs(offset - injected_offset) <= 0.15
+              and abs(scale - injected_scale) <= 0.002
+              and 0.0 < mad <= 0.15
+              and false_accepts == 0 and restored_ok
               and len(observations) - len(pairs) == 3)
     return {
         "fixture": "pal-ntsc-drift-sync",
-        "title": "PAL/NTSC 1.0427x drift + 1.80 s offset recovered one-to-one",
+        "title": "PAL/NTSC 1.0427x drift + 1.80 s offset recovered one-to-one with jitter",
         "provenance": ("rights-cleared synthetic 15-cue English/Chinese alignment "
                        "fixture generated deterministically in-process; no "
                        "copyrighted media or network access"),
@@ -694,14 +770,18 @@ def _fixture4_drift_sync(workdir):
         "configuration": {
             "injected_offset_s": injected_offset,
             "injected_scale": injected_scale,
+            "jitter_pattern_s": jitter_pattern,
+            "jitter_max_abs_s": max(abs(v) for v in jitter_pattern),
             "window_s": window,
             "sample_windows": len(window_ts),
             "cue_count": 15,
             "duplicate_distractors": 3,
             "matching": "captions._match_pairs greedy one-to-one on Latin word shingles",
             "fit": "captions.fit_alignment Theil-Sen median slope + median offset",
-            "undo": "server.Job._pre_align_cues exact tuple restore",
+            "undo": ("real HTTP POST /api/jobs/{id}/align/undo on ephemeral "
+                     "127.0.0.1 server with isolated temp token/HOME"),
             "network_calls": 0,
+            "loopback_http_calls": 1,
             "api_cost_usd": 0.0,
         },
         "expected_outcome": "ALIGN_DRIFT",
@@ -709,9 +789,10 @@ def _fixture4_drift_sync(workdir):
         "passed": passed,
         "counterexample_note": (
             "Concrete Gate 4 counterexample: a PAL/NTSC 1.0427x speed drift plus "
-            "+1.80 s offset is recovered from 15 one-to-one recognisable cue "
-            "matches across three sample windows while 3 repeated-phrase "
-            "distractors are ignored; Undo restores exact pre-sync timestamps."),
+            "+1.80 s offset with bounded ±0.08 s observation jitter is recovered "
+            "from 15 one-to-one recognisable cue matches across three sample "
+            "windows while 3 repeated-phrase distractors are ignored; the real "
+            "HTTP /align/undo endpoint restores exact pre-sync timestamps."),
         "measurements": {
             "latency_ms": latency_ms,
             "alignment_error_s": mad,
@@ -719,17 +800,22 @@ def _fixture4_drift_sync(workdir):
             "offset_s": offset,
             "cues_in": len(cues),
             "cues_out": len(pairs),
-            "false_accepts": 0,
+            "false_accepts": false_accepts,
             "estimated_cost_usd": 0.0,
             "pairs_matched": len(pairs),
             "unique_cues_matched": unique_cues,
             "windows_matched": windows_matched,
             "duplicate_distractors": len(observations) - len(pairs),
+            "distractor_matches": matched_distractors,
             "observed_observations": len(observations),
             "offset_error_s": round(abs(offset - injected_offset), 3),
             "scale_error": round(abs(scale - injected_scale), 5),
+            "undo_endpoint_http_status": undo["status"],
+            "undo_endpoint_ok": bool(undo["ok"]),
+            "undo_endpoint_error": undo["error"],
             "roundtrip_restore_exact": bool(restored_ok),
             "aligned_vs_injected_max_error_s": round(aligned_vs_injected, 3),
+            "aligned_vs_observed_max_error_s": round(aligned_vs_observed, 3),
         },
     }
 
@@ -776,12 +862,14 @@ def _transcribe_local_with_shim(wav_path, base, workdir):
     segs = []
     detected_lang = None
     known_dirs = set()
-    t0 = time.perf_counter()
+    elapsed_ms = None
     try:
         for attempt in range(4):
+            t0 = time.perf_counter()
             try:
                 segs, detected_lang = captions.transcribe_chunk(
                     wav_path, base, language="en")
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                 error = None
                 break
             except Exception as exc:
@@ -817,7 +905,6 @@ def _transcribe_local_with_shim(wav_path, base, workdir):
                 error = _sanitize_text(raw, (workdir,))
                 segs, detected_lang = [], None
                 break
-        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     finally:
         if orig_dyld is None:
             os.environ.pop("DYLD_LIBRARY_PATH", None)
@@ -943,7 +1030,7 @@ def _fixture5_fallback_asr(workdir, retrieve_latency_ms, live_asr_requested,
         measurements = {
             "latency_ms": asr_latency_ms if asr_latency_ms is not None else 0.0,
             "alignment_error_s": None,
-            "drift_scale": 1.0,
+            "drift_scale": None,
             "cues_in": candidate_count,
             "cues_out": len(snapped),
             "false_accepts": false_accepts,
@@ -969,10 +1056,10 @@ def _fixture5_fallback_asr(workdir, retrieve_latency_ms, live_asr_requested,
         if live_error is not None:
             measurements["alignment_error_s"] = None
         return {
-            "fixture": "ja-en-retrieval-miss-asr",
+            "fixture": "en-retrieval-miss-asr",
             "title": "Retrieval miss: Cloud 402 failover to measured local Whisper",
             "provenance": provenance,
-            "language_pair": "ja / en -> en",
+            "language_pair": "en -> en",
             "category": "fallback",
             "gate": "Gate 3 · Retrieval Miss → Local Whisper / Cloud 402 Failover",
             "configuration": config,
@@ -980,7 +1067,7 @@ def _fixture5_fallback_asr(workdir, retrieve_latency_ms, live_asr_requested,
             "observed_decision": "FALLBACK_ASR" if passed else "ASR_FAILED",
             "passed": passed,
             "counterexample_note": (
-                "Concrete Gate 3 counterexample: no existing ja/en subtitle track "
+                "Concrete Gate 3 counterexample: no existing English subtitle track "
                 "is retrievable, and the cloud-ASR rung returns HTTP 402 "
                 "(simulated, no network); the engine falls back to local Whisper "
                 "on a 12 s spoken clip and reports measured latency and RTF."),
@@ -1021,12 +1108,12 @@ def _fixture5_fallback_asr(workdir, retrieve_latency_ms, live_asr_requested,
               and len(snapped) == 2 and false_accepts == 0
               and alignment_error is not None and alignment_error <= 0.1)
     return {
-        "fixture": "ja-en-retrieval-miss-asr",
+        "fixture": "en-retrieval-miss-asr",
         "title": "Retrieval miss: offline-simulated 402 failover and local fallback pipeline",
         "provenance": ("rights-cleared synthetic 12 s 16 kHz mono WAV and three "
                        "deterministic candidate segments generated in-process; "
                        "cloud HTTP 402 failover simulated with no network"),
-        "language_pair": "ja / en -> en",
+        "language_pair": "en -> en",
         "category": "fallback",
         "gate": "Gate 3 · Retrieval Miss → Local Whisper / Cloud 402 Failover",
         "configuration": {
@@ -1055,7 +1142,7 @@ def _fixture5_fallback_asr(workdir, retrieve_latency_ms, live_asr_requested,
         "measurements": {
             "latency_ms": pipeline_latency_ms,
             "alignment_error_s": alignment_error,
-            "drift_scale": 1.0,
+            "drift_scale": None,
             "cues_in": len(candidate_segments),
             "cues_out": len(snapped),
             "false_accepts": false_accepts,
@@ -1098,7 +1185,7 @@ def _build_report(tmpdir, live_asr):
         subdir("rain-silence-hallucination-negative"))
     fx4 = _fixture4_drift_sync(subdir("pal-ntsc-drift-sync"))
     fx5 = _fixture5_fallback_asr(
-        subdir("ja-en-retrieval-miss-asr"),
+        subdir("en-retrieval-miss-asr"),
         fx1["measurements"]["latency_ms"], bool(live_asr), prereqs)
     fixtures = [fx1, fx2, fx3, fx4, fx5]
 
@@ -1115,18 +1202,23 @@ def _build_report(tmpdir, live_asr):
         "mode": "measured-local-asr" if live_used else "deterministic-offline",
         "hardware": _hardware_info(),
         "methodology": (
-            "All fixtures are rights-cleared synthetic media or subtitle text "
-            "generated deterministically in an isolated temporary directory; no "
-            "copyrighted media, credentials, external network requests or paid "
-            "APIs are used. Offline mode executes the real engine functions for "
-            "WebVTT parsing, ad stripping, coverage and silence/confidence gates, "
-            "one-to-one alignment and reversible cue transforms, while fixture 5 "
-            "simulates the Cloud HTTP 402 failover and labels any non-live ASR "
-            "path with live_whisper_used=false. With --live-asr, fixture 5 "
-            "synthesizes a 12 s spoken English clip via macOS say + ffmpeg and "
-            "reports real wall-clock whisper.cpp latency, RTF and cue count "
-            "alongside the retrieval baseline; hardware and versions are measured "
-            "on this machine and all paths are sanitized from the JSON."),
+            "All five fixtures are rights-cleared synthetic fixtures (not "
+            "commercial feature films) generated deterministically in an isolated "
+            "temporary directory; no copyrighted media, credentials, external "
+            "network requests or paid APIs are used. Default offline mode "
+            "executes the real engine functions for WebVTT parsing, ad "
+            "stripping, coverage and silence/confidence gates, one-to-one "
+            "alignment and the real /align/undo endpoint, and is reproducible "
+            "deterministically; with --live-asr, fixture 5 synthesizes a 12 s "
+            "spoken English clip via macOS say + ffmpeg and runs real local "
+            "whisper.cpp, which depends on the installed whisper-cli + model and "
+            "records whether a local whisper_compat_shim was used on this "
+            "machine. retrieve_median_ms is an in-memory parse + coverage-gate "
+            "measurement with zero network, and the single 12 s clip asr_rtf "
+            "includes local model load, so neither is directly comparable or "
+            "linearly extrapolable to a 2-hour network-bound film; hardware and "
+            "versions are measured on this machine and all paths are sanitized "
+            "from the JSON."),
         "summary": {
             "total_fixtures": len(fixtures),
             "passed": passed,
@@ -1152,6 +1244,14 @@ def _build_report(tmpdir, live_asr):
             ("The browser overlay cannot attach to a bare <video> element in native "
              "fullscreen (container fullscreen only), so some player pages still "
              "need their own subtitle track."),
+            ("All five fixtures are rights-cleared synthetic fixtures, not "
+             "commercial feature films. The in-memory retrieve_median_ms (parse "
+             "+ coverage gate, zero network) and the single 12 s clip asr_rtf "
+             "(includes local model load) are not directly comparable or "
+             "linearly extrapolable to a 2-hour network-bound film. Default "
+             "offline results are reproducible; --live-asr depends on local "
+             "whisper-cli + model and records whisper_compat_shim when a local "
+             "dylib compatibility symlink was needed on this machine."),
         ],
     }
     return _sanitize_report(report)
@@ -1256,7 +1356,7 @@ def validate_report(report):
             if isinstance(measurements, dict):
                 negative_false_accepts += int(
                     measurements.get("false_accepts") or 0)
-        if name == "ja-en-retrieval-miss-asr":
+        if name == "en-retrieval-miss-asr":
             conf = item.get("configuration")
             if isinstance(conf, dict):
                 fixture5_live = conf.get("live_whisper_used")
@@ -1286,9 +1386,9 @@ def validate_report(report):
         violations.append("fixture 5 claims live Whisper in offline mode")
 
     limits = report.get("failures_and_limits")
-    if (not isinstance(limits, list) or len(limits) != 4
+    if (not isinstance(limits, list) or len(limits) < 4
             or not all(isinstance(x, str) and x.strip() for x in limits)):
-        violations.append("failures_and_limits must contain 4 non-empty strings")
+        violations.append("failures_and_limits must contain at least 4 non-empty strings")
 
     blob = json.dumps(report, ensure_ascii=False)
     patterns = (
@@ -1346,15 +1446,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     report = run_benchmark(live_asr=args.live_asr)
-    if args.out:
+    violations = validate_report(report)
+    failed_check = bool(args.check and violations)
+    wrote_out = False
+    if args.out and not failed_check:
         write_report(report, args.out)
+        wrote_out = True
     if args.as_json:
         sys.stdout.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     else:
-        _print_summary(report, args.out)
-
-    violations = validate_report(report)
-    if args.check and violations:
+        _print_summary(report, args.out if wrote_out else None)
+    if failed_check:
         for violation in violations:
             sys.stderr.write("benchmark check: %s\n" % violation)
         return 1
