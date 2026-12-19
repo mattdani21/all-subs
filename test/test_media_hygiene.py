@@ -10,6 +10,7 @@ import glob
 import importlib.util
 import inspect
 import io
+import json
 import os
 import py_compile
 import re
@@ -202,6 +203,52 @@ class MediaHygieneTest(unittest.TestCase):
                     )
                     self.assertGreaterEqual(duration, 15.0)
                     self.assertLessEqual(duration, 25.0)
+
+    def test_beat_6_benchmark_and_disclosure_hydration(self):
+        recorder = load_recorder()
+        neutral = recorder.build_html(bench_summary=None)
+        self.assertIn("Reproducible fixture suite · run locally to verify", neutral)
+        self.assertIn("REPRODUCIBLE BENCHMARK", neutral)
+        self.assertNotIn("zero false accepts", neutral)
+        self.assertNotIn("5 fixtures", neutral)
+        self.assertNotIn("MEASURED · LOCAL BENCHMARK", neutral)
+        self.assertNotIn("essay.html", neutral)
+
+        # Disclosure pill must stay visible on all six beats (no display:none path).
+        self.assertIn("ILLUSTRATIVE SIMULATION", neutral)
+        self.assertIn("PRODUCT OVERVIEW · V0.5.0", neutral)
+        self.assertIn("simPill.style.display = ''", neutral)
+        self.assertNotIn("beat <= 5", neutral)
+        self.assertNotIn("simPill.style.display = 'none'", neutral)
+        disclosure = re.search(r"const DISCLOSURE = \{(.*?)\};", neutral, re.S)
+        if disclosure is None:
+            self.fail("showcase HTML is missing the DISCLOSURE map")
+        self.assertEqual(len(re.findall(r"'[1-6]':", disclosure.group(1))), 6)
+
+        measured = recorder.build_html(bench_summary=(5, 5, 0))
+        self.assertIn("MEASURED · LOCAL BENCHMARK", measured)
+        self.assertIn("5/5 fixtures passed · 0 negative false accepts", measured)
+        self.assertNotIn("Reproducible fixture suite · run locally to verify", measured)
+
+        tmp = tempfile.mkdtemp(prefix="allsubs-bench-summary-")
+        try:
+            bench_path = Path(tmp) / "benchmark-results.json"
+            self.assertIsNone(recorder.load_benchmark_summary(bench_path))
+            bench_path.write_text(
+                json.dumps({
+                    "summary": {
+                        "total_fixtures": 5,
+                        "passed": 5,
+                        "negative_false_accepts": 0,
+                    }
+                }),
+                encoding="utf-8",
+            )
+            self.assertEqual(recorder.load_benchmark_summary(bench_path), (5, 5, 0))
+            bench_path.write_text("{not valid json", encoding="utf-8")
+            self.assertIsNone(recorder.load_benchmark_summary(bench_path))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_recorder_compiles(self):
         self.assertTrue(os.path.isfile(RECORDER), "missing docs/media/record_showcase.py")

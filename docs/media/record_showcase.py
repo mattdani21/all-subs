@@ -469,7 +469,37 @@ def beat_5_html() -> str:
 </section>'''
 
 
-def beat_6_html() -> str:
+def load_benchmark_summary(path=HERE.parent / "data" / "benchmark-results.json"):
+    """Read sanitized benchmark summary counts, or None when unavailable."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        summary = data.get("summary") if isinstance(data, dict) else None
+        if not isinstance(summary, dict):
+            return None
+        return (
+            int(summary["total_fixtures"]),
+            int(summary["passed"]),
+            int(summary["negative_false_accepts"]),
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def beat_6_html(bench_summary=None) -> str:
+    if bench_summary is not None:
+        total, passed, neg_false_accepts = bench_summary
+        bench_label = "MEASURED · LOCAL BENCHMARK"
+        bench_title = (
+            f"{passed}/{total} fixtures passed · "
+            f"{neg_false_accepts} negative false accepts"
+        )
+    else:
+        bench_label = "REPRODUCIBLE BENCHMARK"
+        bench_title = "Reproducible fixture suite · run locally to verify"
     return f'''<section class="beat" data-beat="6">
   <div class="b6-grid">
     <div class="card drop-card">
@@ -503,9 +533,9 @@ def beat_6_html() -> str:
       </div>
       <div class="end-chips"><span class="pill">MIT</span><span class="pill">Zero Python deps</span><span class="pill">0 FPS idle CPU</span><span class="pill">macOS + Chrome MV3</span></div>
       <div class="end-proof">
-        <div><span class="mlabel">ESSAY</span><b>Why trust is the hard part</b><small class="mono">mattdani21.github.io/all-subs/essay.html</small></div>
-        <div><span class="mlabel">BENCHMARK</span><b>5 fixtures · zero false accepts</b><small class="mono">python3 test/benchmark.py --check</small></div>
         <div><span class="mlabel">PLAYGROUND</span><b>4-gates failure lab</b><small class="mono">runs entirely in your tab</small></div>
+        <div><span class="mlabel">SOURCE (MIT)</span><b>stdlib Python + Chrome MV3</b><small class="mono">github.com/mattdani21/all-subs</small></div>
+        <div><span class="mlabel">{bench_label}</span><b>{bench_title}</b><small class="mono">python3 test/benchmark.py --check</small></div>
       </div>
       <div class="panel-foot mono"><span>MIT · stdlib Python + Chrome MV3</span><span>github.com/mattdani21/all-subs</span></div>
     </div>
@@ -835,9 +865,9 @@ mark { background: rgba(255,180,84,.26); color: #ffe3b5; border-radius: 3px; pad
 .cta-link { font-size: 20px; font-weight: 740; letter-spacing: -.025em; color: #fff; line-height: 1.2; white-space: nowrap; }
 .cta-sub { font-size: 9.5px; line-height: 1.4; color: #b8a58e; }
 .end-chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; }
-.end-proof { flex: none; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.end-proof { flex: none; display: grid; grid-template-columns: 0.9fr 0.9fr 1.2fr; gap: 8px; }
 .end-proof div { background: rgba(4,7,12,.36); border: 1px solid rgba(255,255,255,.07); border-radius: 10px; padding: 9px 10px; min-width: 0; }
-.end-proof b { display: block; margin-top: 4px; font-size: 10px; color: #f2f5fa; font-weight: 660; white-space: nowrap; }
+.end-proof b { display: block; margin-top: 4px; font-size: 10px; color: #f2f5fa; font-weight: 660; line-height: 1.25; white-space: normal; }
 .end-proof small { display: block; margin-top: 3px; font-size: 7.5px; line-height: 1.3; color: #8b97a9; white-space: nowrap; }
 .end-card .panel-foot { margin-top: auto; font-size: 8.5px; }
 
@@ -860,6 +890,11 @@ JS = r"""
   const beatChip = document.getElementById('beat-chip');
   const simPill = document.getElementById('sim-pill');
   const footRight = document.getElementById('foot-right');
+  const DISCLOSURE = {
+    '1': 'ILLUSTRATIVE SIMULATION', '2': 'ILLUSTRATIVE SIMULATION',
+    '3': 'ILLUSTRATIVE SIMULATION', '4': 'ILLUSTRATIVE SIMULATION',
+    '5': 'ILLUSTRATIVE SIMULATION', '6': 'PRODUCT OVERVIEW · V0.5.0'
+  };
   let currentBeat = 0;
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -872,7 +907,10 @@ JS = r"""
     const meta = META[String(beat)];
     bannerText.textContent = meta[1];
     beatChip.textContent = meta[0];
-    if (simPill) simPill.style.display = beat <= 5 ? '' : 'none';
+    if (simPill) {
+      simPill.style.display = '';
+      simPill.textContent = DISCLOSURE[String(beat)] || 'ILLUSTRATIVE SIMULATION';
+    }
     footRight.textContent = meta[2];
     beats.forEach((el) => el.classList.toggle('active', Number(el.dataset.beat) === beat));
     segs.forEach((el, idx) => {
@@ -1036,12 +1074,12 @@ JS = r"""
 """
 
 
-def build_html() -> str:
+def build_html(bench_summary=None) -> str:
     meta_json = json.dumps({str(k): v for k, v in BEAT_META.items()}, ensure_ascii=False)
     js = JS.replace("__BEAT_META__", meta_json)
     body = "".join([
         beat_1_html(), beat_2_html(), beat_3_html(),
-        beat_4_html(), beat_5_html(), beat_6_html(),
+        beat_4_html(), beat_5_html(), beat_6_html(bench_summary),
     ])
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>All Subs — 18s Showcase</title>
@@ -1467,7 +1505,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="allsubs-showcase-"))
     try:
         html_path = work / "showcase.html"
-        html_path.write_text(build_html(), encoding="utf-8")
+        html_path.write_text(build_html(load_benchmark_summary()), encoding="utf-8")
         frames_dir = work / "frames"
         print("Rendering 18 s showcase (6 beats × 3 s, 1280×720, 24 fps)…")
         render_frames(html_path, frames_dir, chrome)
